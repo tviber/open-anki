@@ -149,6 +149,11 @@ func (a *App) grade(r fsrs.Rating) {
 			}
 			a.sess.Undo = append(a.sess.Undo, undoEntry{Card: card, ReviewID: id, Index: index})
 			a.sess.Answered++
+			if a.game != nil {
+				out := a.game.RecordAnswer(r)
+				a.message = a.questOutcomeMessage(out)
+				a.playQuestSFX(out)
+			}
 			if r == fsrs.Again {
 				a.sess.Again++
 				if a.sess.Fails == nil {
@@ -247,10 +252,117 @@ func (a *App) handleKey(key string) {
 		a.undo()
 	case "e":
 		a.editCurrent()
+	case "r":
+		a.replayAudio()
+	case "l":
+		a.toggleLoop()
+	case "q":
+		if a.route != RouteQuest {
+			a.setRoute(RouteQuest)
+		}
 	case "escape":
 		if a.route != RouteStudy {
 			a.setRoute(RouteStudy)
 		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// The card's sound
+
+// sideNote is the note of the card on screen, for anything that reads content
+// without rendering it.
+func (a *App) sideNote() (render.Note, render.Side, bool) {
+	card, ok := a.sess.current()
+	if !ok {
+		return render.Note{}, render.Question, false
+	}
+	side := render.Question
+	if a.sess.Revealed {
+		side = render.Answer
+	}
+	return render.Note{
+		Model: card.Model,
+		Front: card.Front,
+		Back:  card.Back,
+		Text:  card.Text,
+		Extra: card.Extra,
+	}, side, true
+}
+
+// cardHasAudio reports whether the side on screen plays anything.
+func (a *App) cardHasAudio() bool {
+	n, side, ok := a.sideNote()
+	if !ok {
+		return false
+	}
+	return len(render.AudioFiles(n, side)) > 0
+}
+
+// playCardAudio plays the sounds of the side on screen, in order.
+func (a *App) playCardAudio() error {
+	n, side, ok := a.sideNote()
+	if !ok {
+		return nil
+	}
+	names := render.AudioFiles(n, side)
+	if len(names) == 0 {
+		return nil
+	}
+	return a.srv.Player.PlayAll(names)
+}
+
+// replayAudio plays the card's sound again, at a keystroke.
+func (a *App) replayAudio() {
+	if a.route != RouteStudy {
+		return
+	}
+	if err := a.playCardAudio(); err != nil {
+		a.message = err.Error()
+	}
+}
+
+// toggleLoop turns repeating a card's sound on and off.
+func (a *App) toggleLoop() {
+	a.pref.LoopAudio = !a.pref.LoopAudio
+	a.savePrefsQuiet()
+	a.srv.Player.SetLoop(a.pref.LoopAudio)
+	if a.pref.LoopAudio {
+		a.message = "循环播放：开"
+	} else {
+		a.message = "循环播放：关"
+	}
+}
+
+// autoPlay starts a card's sound when the card on screen changes: a new card,
+// or the answer side of the one being studied. Anything still playing from
+// the card before stops, so a repeating exercise never runs on into the next
+// card.
+func (a *App) autoPlay() {
+	if a.route != RouteStudy {
+		a.srv.Player.Stop()
+		a.audioSig = ""
+		return
+	}
+	card, ok := a.sess.current()
+	if !ok {
+		a.srv.Player.Stop()
+		a.audioSig = ""
+		return
+	}
+	sig := fmt.Sprintf("%s|%v", card.ID, a.sess.Revealed)
+	if sig == a.audioSig {
+		return
+	}
+	a.audioSig = sig
+	n, side, _ := a.sideNote()
+	names := render.AudioFiles(n, side)
+	if !a.pref.AutoPlay || len(names) == 0 {
+		a.srv.Player.Stop()
+		return
+	}
+	if err := a.srv.Player.PlayAll(names); err != nil {
+		a.message = err.Error()
 	}
 }
 
@@ -269,6 +381,7 @@ func (a *App) pushCard(quiet bool) {
 		Theme:  a.themeName(),
 		Colors: a.palette(a.themeFor()),
 		Empty:  html == "",
+		Speech: a.srv.SpeechAvailable(),
 	}
 	a.srv.SetPayload(payload, quiet)
 	if a.cardPage == nil {
@@ -276,6 +389,7 @@ func (a *App) pushCard(quiet bool) {
 	}
 	a.cardPage.Eval("window.cadence&&window.cadence.show(" + a.srv.PayloadJSON() + ")")
 	a.pushAI()
+	a.autoPlay()
 }
 
 // currentHTML renders whichever card the current screen is about.
@@ -369,6 +483,15 @@ func (a *App) windowKeys(c *ui.Context) {
 	}
 	if c.Shortcut(0, ui.KeyE) {
 		a.editCurrent()
+	}
+	if c.Shortcut(0, ui.KeyR) {
+		a.replayAudio()
+	}
+	if c.Shortcut(0, ui.KeyL) {
+		a.toggleLoop()
+	}
+	if c.Shortcut(0, ui.KeyQ) && !c.FocusTakesText() {
+		a.setRoute(RouteQuest)
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyK) {
 		a.setRoute(RouteBrowse)

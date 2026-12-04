@@ -31,8 +31,17 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 			i := i
 			a.providerRow(c, t, i)
 		}
+		if a.compact {
+			a.aiProviderAddCompact(c, t, len(providers) > 0)
+			return
+		}
 		ui.Row(c).Padding(12, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c, "＋ 添加服务商").FontSize(11.5).Clicked() {
+			add := ui.Button(c, "").Label("添加服务商").FontSize(11.5)
+			add.Children(func() {
+				icon(c, iconPlus).Size(13, 13).TextColor(t.Text)
+				ui.Text(c, "添加服务商").FontSize(11.5).TextColor(t.Text)
+			})
+			if add.Clicked() {
 				a.openProviderDialog(llm.Specs[0].Name, -1)
 			}
 			ui.Spacer(c)
@@ -52,10 +61,41 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 	}
 }
 
+// aiProviderAddCompact is the add action on a phone: an icon, a full-width
+// touch target, and the key-storage hint on its own line.
+func (a *App) aiProviderAddCompact(c *ui.Context, t *ui.Theme, configured bool) {
+	ui.Column(c).FillWidth().Padding(12, 14).Gap(8).Children(func() {
+		add := ui.Button(c, "").Label("添加服务商").
+			Height(mobileTouch).FillWidth().Radius(mobileRadius)
+		add.Children(func() {
+			icon(c, iconPlus).Size(16, 16).TextColor(t.Text)
+			ui.Text(c, "添加服务商").FontSize(12).TextColor(t.Text)
+		})
+		if add.Clicked() {
+			a.openProviderDialog(llm.Specs[0].Name, -1)
+		}
+		switch {
+		case a.ai.keys.InFile():
+			ui.Text(c, "钥匙保存在本机文件，系统钥匙串不可用").
+				FontSize(10).TextColor(t.TextMuted).MaxLines(2)
+		case configured:
+			ui.Text(c, "钥匙保存在系统钥匙串，不写入数据库").
+				FontSize(10).TextColor(t.TextMuted).MaxLines(2)
+		}
+	})
+}
+
 // providerRow is one configured service, with what it needs and where to test
 // or change it.
 func (a *App) providerRow(c *ui.Context, t *ui.Theme, index int) {
 	p := a.ai.cfg.Providers[index]
+	if a.compact {
+		a.providerRowCompact(c, t, p, index)
+		if index < len(a.ai.cfg.Providers)-1 {
+			ui.Box(c).Height(1).FillWidth().Background(t.Border)
+		}
+		return
+	}
 	ui.Row(c).Padding(13, 16).Gap(14).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
 			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
@@ -96,6 +136,52 @@ func (a *App) providerRow(c *ui.Context, t *ui.Theme, index int) {
 	if index < len(a.ai.cfg.Providers)-1 {
 		ui.Box(c).Height(1).FillWidth().Background(t.Border)
 	}
+}
+
+// providerRowCompact stacks the endpoint and model facts before the actions,
+// so a long URL cannot push the buttons past the phone's edge.
+func (a *App) providerRowCompact(c *ui.Context, t *ui.Theme, p ai.Provider, index int) {
+	ui.Column(c).FillWidth().Padding(14, 16).Gap(12).Children(func() {
+		ui.Column(c).FillWidth().Gap(4).Children(func() {
+			ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, p.Label).FontSize(12.5).TextColor(t.Text)
+				ui.Text(c, kindLabel(p.Kind)).FontSize(9).TextColor(t.TextMuted).
+					Padding(1, 5).Radius(4).Border(1, t.Border)
+				if !p.KeyOptional() && p.KeyHint == "" {
+					ui.Text(c, "缺少 Key").FontSize(9).TextColor(t.Danger)
+				}
+			})
+			ui.Text(c, p.BaseURL).FontSize(10).TextColor(t.TextMuted).MaxLines(2)
+			models := "文本：" + orNone(p.TextModel)
+			if p.Sees() {
+				models += "　视觉：" + p.VisionModel
+			} else {
+				models += "　视觉：未配置"
+			}
+			ui.Text(c, models).FontSize(10).TextColor(t.TextMuted).MaxLines(2)
+			if msg := a.ai.models[p.ID]; msg != "" {
+				ui.Text(c, msg).FontSize(9.5).TextColor(t.TextMuted).MaxLines(3)
+			}
+		})
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
+			if ui.Button(c, "测试").FontSize(11).Height(mobileTouch).
+				Grow(1).Clicked() {
+				a.testProvider(p.ID)
+			}
+			if ui.Button(c, "编辑").FontSize(11).Height(mobileTouch).
+				Grow(1).Clicked() {
+				a.openProviderDialog(specNameFor(p), index)
+			}
+			if ui.Button(c, "删除").FontSize(11).Height(mobileTouch).
+				Grow(1).Clicked() {
+				a.ai.keys.Delete(p.ID)
+				a.ai.cfg.Remove(p.ID)
+				delete(a.ai.models, p.ID)
+				a.saveAIConfig()
+				a.message = "已删除 " + p.Label
+			}
+		})
+	})
 }
 
 func kindLabel(k llm.Kind) string {
@@ -145,14 +231,22 @@ func (a *App) aiModelSettings(c *ui.Context, t *ui.Theme) {
 			ui.Text(c, "全局").FontSize(12).TextColor(t.Text)
 			ui.Text(c, "例如：用通俗、零跳步的方式讲解；侧重考试高频考点；先给直觉再给定义。").
 				FontSize(10).TextColor(t.TextMuted).MaxLines(2)
-			ui.TextArea(c, &a.ai.cfg.Study).Height(62).FontSize(11.5)
-			ui.Row(c).Children(func() {
-				ui.Spacer(c)
-				if ui.Button(c, "保存偏好").FontSize(10.5).Height(24).Clicked() {
+			ui.TextArea(c, &a.ai.cfg.Study).Height(62).FontSize(11.5).FillWidth()
+			if a.compact {
+				if ui.Button(c, "保存偏好").FontSize(12).Height(mobileTouch).
+					FillWidth().Clicked() {
 					a.saveAIConfig()
 					a.message = "学习偏好已保存"
 				}
-			})
+			} else {
+				ui.Row(c).Children(func() {
+					ui.Spacer(c)
+					if ui.Button(c, "保存偏好").FontSize(10.5).Height(24).Clicked() {
+						a.saveAIConfig()
+						a.message = "学习偏好已保存"
+					}
+				})
+			}
 		})
 		ui.Box(c).Height(1).FillWidth().Background(t.Border)
 		ui.Column(c).Padding(13, 16).Gap(6).Children(func() {
@@ -163,15 +257,14 @@ func (a *App) aiModelSettings(c *ui.Context, t *ui.Theme) {
 					FontSize(10).TextColor(t.TextMuted)
 				return
 			}
-			ui.Text(c, "当前牌组："+deck).FontSize(12).TextColor(t.Text).
-				NoWrap().MaxLines(1)
+			ui.Text(c, "当前牌组："+deck).FontSize(12).TextColor(t.Text).MaxLines(2)
 			ui.Text(c, "只对这个牌组生效，例如「这是语言考试，讲解时给出例句」。").
 				FontSize(10).TextColor(t.TextMuted).MaxLines(2)
 			note := a.ai.cfg.Decks[deck]
-			ui.TextArea(c, &note).Height(52).FontSize(11.5)
-			ui.Row(c).Children(func() {
-				ui.Spacer(c)
-				if ui.Button(c, "保存到本牌组").FontSize(10.5).Height(24).Clicked() {
+			ui.TextArea(c, &note).Height(52).FontSize(11.5).FillWidth()
+			if a.compact {
+				if ui.Button(c, "保存到本牌组").FontSize(12).Height(mobileTouch).
+					FillWidth().Clicked() {
 					if a.ai.cfg.Decks == nil {
 						a.ai.cfg.Decks = map[string]string{}
 					}
@@ -183,7 +276,23 @@ func (a *App) aiModelSettings(c *ui.Context, t *ui.Theme) {
 					a.saveAIConfig()
 					a.message = "已保存本牌组的提示"
 				}
-			})
+			} else {
+				ui.Row(c).Children(func() {
+					ui.Spacer(c)
+					if ui.Button(c, "保存到本牌组").FontSize(10.5).Height(24).Clicked() {
+						if a.ai.cfg.Decks == nil {
+							a.ai.cfg.Decks = map[string]string{}
+						}
+						if strings.TrimSpace(note) == "" {
+							delete(a.ai.cfg.Decks, deck)
+						} else {
+							a.ai.cfg.Decks[deck] = note
+						}
+						a.saveAIConfig()
+						a.message = "已保存本牌组的提示"
+					}
+				})
+			}
 		})
 	})
 }
@@ -210,7 +319,13 @@ func (a *App) taskRow(c *ui.Context, t *ui.Theme, last bool, label, desc string,
 		if idx := a.ai.cfg.ChoiceIndex(current, vision); idx >= 0 {
 			picked = labels[idx]
 		}
-		if ui.Select(c, &picked, labels).Width(230).Changed() {
+		sel := ui.Select(c, &picked, labels)
+		if a.compact {
+			sel.FillWidth().Height(mobileTouch)
+		} else {
+			sel.Width(230)
+		}
+		if sel.Changed() {
 			for i, l := range labels {
 				if l != picked {
 					continue
@@ -284,6 +399,14 @@ func (a *App) providerDialog(c *ui.Context, t *ui.Theme) {
 	}
 	d := &a.ai.dlg
 	ui.Modal(c, &d.Open, func() {
+		if a.compact {
+			title := "添加服务商"
+			if d.ID != "" {
+				title = "编辑服务商"
+			}
+			a.providerDialogCompact(c, t, d, title)
+			return
+		}
 		ui.Column(c).Width(600).Padding(20, 22).Gap(12).Children(func() {
 			title := "添加服务商"
 			if d.ID != "" {
@@ -358,8 +481,97 @@ func (a *App) providerDialog(c *ui.Context, t *ui.Theme) {
 	})
 }
 
+// providerDialogCompact keeps the form's title and its test/save actions in
+// place while the fields occupy the one scrolling region between them.
+func (a *App) providerDialogCompact(c *ui.Context, t *ui.Theme, d *aiDialog, title string) {
+	ui.Column(c).Width(a.dialogContentWidth(c, t, 600)).
+		Height(a.dialogContentHeight(c, t)).Gap(12).Children(func() {
+		a.dialogTitleRow(c, t, title, &d.Open)
+
+		a.dialogScrollBody(c, 12, func() {
+			names := make([]string, len(llm.Specs))
+			for i, s := range llm.Specs {
+				names[i] = s.Name
+			}
+			a.dialogField(c, t, "服务商", func() {
+				picked := d.Spec
+				if ui.Select(c, &picked, names).FillWidth().
+					Height(mobileTouch).Changed() {
+					a.applySpec(&picked)
+				}
+			})
+			a.dialogField(c, t, "名称", func() {
+				ui.TextInput(c, &d.Label).FillWidth().
+					Height(mobileTouch).Placeholder("在服务商列表里显示的名称")
+			})
+			a.dialogField(c, t, "Base URL", func() {
+				ui.TextInput(c, &d.BaseURL).FillWidth().Height(mobileTouch).
+					Placeholder(llm.SpecForKind(llm.Kind(d.Kind)).BaseURL)
+			})
+			a.dialogField(c, t, "API Key", func() {
+				hint := "粘贴 Key，留空则沿用系统钥匙串"
+				if d.KeyHint != "" {
+					hint = "已保存 " + d.KeyHint + "，留空则不修改"
+				}
+				ui.TextInput(c, &d.Key).FillWidth().Height(mobileTouch).
+					Password().Placeholder(hint)
+			})
+			a.dialogField(c, t, "文本模型", func() {
+				ui.TextInput(c, &d.TextModel).FillWidth().
+					Height(mobileTouch).Placeholder("例如 gpt-6.1-sol")
+			})
+			a.dialogField(c, t, "视觉模型", func() {
+				ui.TextInput(c, &d.VisionModel).FillWidth().
+					Height(mobileTouch).Placeholder("留空表示不支持读图")
+			})
+			if note := llm.SpecByName(d.Spec).Note; note != "" {
+				ui.Text(c, note).FontSize(10.5).TextColor(t.TextMuted).MaxLines(3)
+			}
+		})
+
+		if d.Err != "" {
+			ui.Text(c, d.Err).FontSize(11).TextColor(t.Danger).MaxLines(3)
+		}
+
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			if d.Testing {
+				ui.Row(c).FillWidth().Height(mobileTouch).Gap(8).
+					AlignItems(ui.Center).Children(func() {
+					ui.Spinner(c).Size(14, 14)
+					ui.Text(c, "正在测试连接").FontSize(11.5).TextColor(t.TextMuted)
+				})
+			} else {
+				if ui.Button(c, "测试连接").FontSize(12).Height(mobileTouch).
+					FillWidth().Clicked() {
+					a.testDialogProvider()
+				}
+			}
+			if d.TestMsg != "" {
+				ui.Text(c, d.TestMsg).FontSize(10.5).TextColor(t.TextMuted).MaxLines(2)
+			}
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
+				if ui.Button(c, "取消").FontSize(12).Height(mobileTouch).
+					Grow(1).Clicked() {
+					d.Open = false
+				}
+				if ui.PrimaryButton(c, "保存").FontSize(12).Height(mobileTouch).
+					Grow(1).Clicked() {
+					a.saveProvider()
+				}
+			})
+		})
+	})
+}
+
 // dialogField is a labelled row of the provider form.
 func (a *App) dialogField(c *ui.Context, t *ui.Theme, label string, body func()) {
+	if a.compact {
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
+			ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted)
+			body()
+		})
+		return
+	}
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).Width(72)
 		body()

@@ -227,8 +227,8 @@ func writeSeedMedia(dir string) error {
 	if dir == "" {
 		return nil
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("store: media directory: %w", err)
+	if err := ensureDir(dir); err != nil {
+		return err
 	}
 	files := map[string][]byte{
 		"pitch-c4.wav":         tone([]float64{261.63}, 0.9),
@@ -238,13 +238,30 @@ func writeSeedMedia(dir string) error {
 		"forgetting-curve.svg": []byte(forgettingCurveSVG),
 	}
 	for name, data := range files {
-		path := filepath.Join(dir, name)
-		if _, err := os.Stat(path); err == nil {
-			continue
+		if err := writeIfMissing(dir, name, data); err != nil {
+			return err
 		}
-		if err := os.WriteFile(path, data, 0o644); err != nil {
-			return fmt.Errorf("store: write %s: %w", name, err)
-		}
+	}
+	return nil
+}
+
+// ensureDir creates the media directory.
+func ensureDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("store: media directory: %w", err)
+	}
+	return nil
+}
+
+// writeIfMissing writes one media file, leaving an existing one alone so that
+// a sound the user replaced is not overwritten on the next start.
+func writeIfMissing(dir, name string, data []byte) error {
+	path := filepath.Join(dir, name)
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return fmt.Errorf("store: write %s: %w", name, err)
 	}
 	return nil
 }

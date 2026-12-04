@@ -86,6 +86,9 @@ func TestAudioButton(t *testing.T) {
 	if !strings.Contains(got, "button") {
 		t.Fatalf("button dropped by the sanitizer: %s", got)
 	}
+	if !strings.Contains(got, `<span class="audio-icon" aria-hidden="true"></span>`) {
+		t.Errorf("audio icon is not an empty vector target: %s", got)
+	}
 }
 
 func TestClozeOrdinals(t *testing.T) {

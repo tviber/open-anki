@@ -1,6 +1,8 @@
 # Cadence
 
-A modern flashcard app for macOS, Windows and Linux, written in Go with no cgo.
+A modern flashcard app for macOS, Windows, Linux and iOS, written in Go.
+Desktop builds use no cgo; the iOS target is newer and must be built and
+verified on macOS with Xcode.
 The shell — deck tree, browser, statistics, settings — is drawn by
 [MyGo](https://mygo.run/) on the GPU; the card faces are rendered by the
 system's web view, so Markdown, HTML, code, formulas and clozes all look the
@@ -17,9 +19,49 @@ go tool mygo build -skip-installer   # without downloading NSIS for the installe
 go test ./...                  # unit tests
 ```
 
-The first launch creates two demo decks — one about spaced repetition with
-cards, code, formulas and clozes, one for ear training with generated audio —
-so the review loop can be tried straight away.
+The first launch creates the demo decks and the library that ships with the
+app — **日语入门** (444 cards), **唱歌技巧** (82) and **学习资源** (28) — so a
+learner can start reviewing Japanese or singing technique straight away. See
+[docs/RESOURCES.md](docs/RESOURCES.md) for where that content comes from and
+how it was verified.
+
+## Phone and iOS
+
+The desktop shell has a compact phone layout: below 960 logical pixels the
+sidebar becomes a five-tab bottom bar, screens stack vertically, and controls
+grow to touch-sized targets. Render both layouts locally (PowerShell):
+
+```powershell
+$env:PREVIEW = "1"; go test ./internal/app -run '^TestPreview$'
+```
+
+The screenshots go to `internal/app/testdata/`: the desktop files are
+`*.png`, and the phone files are `mobile-390-*.png` and `mobile-320-*.png`.
+On macOS or Linux, `PREVIEW=1 go test ./internal/app -run '^TestPreview$'`
+does the same.
+
+iOS is a MyGo target, not an App Store release. Building it needs macOS with
+Xcode and its iOS SDK:
+
+```sh
+go tool mygo dev -platform ios             # booted iOS simulator
+go tool mygo build -platform ios/simulator # simulator .app
+go tool mygo build -platform ios           # signed device .ipa
+```
+
+For the first device build, sign in to Apple Developer in Xcode, create a
+provisioning profile for `com.cadence.flashcards`, and add your team ID as
+`ios.team` in `mygo.json` (or identify a profile with
+`ios.provisioningProfile`). `ios.distribution` defaults to `app-store`; use
+`development` for a development-signed build. Do not commit certificates or
+profiles.
+
+`mygo.json` sets iOS 17.0 as the minimum, keeps the iPhone UI portrait, and
+uses the light theme's `#ffffff` paper background for the launch screen. In
+MyGo 0.10.0, `ios.orientations` applies to iPhones; its schema gives iPads all
+orientations. A Windows machine can preview both layouts and build the desktop
+app, but it cannot run an iOS build or install on a device. Build and test the
+iOS target on a Mac; App Store upload is a separate, unperformed step.
 
 ## Keyboard
 
@@ -27,6 +69,9 @@ so the review loop can be tried straight away.
 | --- | --- |
 | `Space` / `Enter` | show the answer |
 | `1` `2` `3` `4` | again / hard / good / easy |
+| `R` | play the card's sound again |
+| `L` | loop the card's sound until the next card |
+| `Q` | open Cadence Quest |
 | `U`, `⌘Z` | undo the last answer |
 | `E` | edit the current card |
 | `⌘K` | search every card |
@@ -34,6 +79,116 @@ so the review loop can be tried straight away.
 The review keys work whether the native interface has the keyboard or the card
 page does: the page forwards the keys it receives through the same narrow
 channel it uses to ask for audio.
+
+## Japanese, and any language with readings
+
+Two bracket notations are understood in any note, and rewritten before
+Markdown runs:
+
+| Written | Shown |
+| --- | --- |
+| `漢字[かんじ]` | the reading above the kanji (furigana) |
+| `がっこう[0]` | the word, its pitch accent number and a pitch contour |
+| `学校[がっこう\|0]` | both at once |
+| `食べる[たべる\|2]` | the okurigana are split off: 食[た]べる |
+| `好き[すきな\|2]` | a な-adjective keeps its な outside the ruby: 好き[すき]な |
+
+A reading attaches to the run of kanji right before the bracket, so a sentence
+does not turn into one long ruby. A word that ends in kana is written with its
+whole reading, `食べる[たべる]`, and the kana it shares with the word are split
+off as okurigana; a な-adjective is cited the way a dictionary cites it,
+`好き[すきな]`. The accent number is the one dictionaries use: 0 is 平板, 1
+頭高, the last mora 尾高, anything between 中高. Contours are drawn per mora,
+with the fall the number marks, and the words are set in a Japanese font so
+kanji keep their Japanese shapes. Brackets that are not kana or a bare number
+are left alone, so links, references and code are untouched.
+
+Every pitch number in the shipped decks was read from
+[OJAD](https://www.gavo.t.u-tokyo.ac.jp/ojad/), the University of Tokyo accent
+dictionary, and checked against it — see [docs/RESOURCES.md](docs/RESOURCES.md).
+
+### Speaking a word
+
+Hovering Japanese prose reveals a small **听发音** pill; clicking it speaks the
+word, normally through Microsoft Edge's Japanese `ja-JP-NanamiNeural` voice.
+If Edge is unavailable, Cadence falls back to Baidu Translate's Japanese voice
+and then Google Translate's. Nothing plays just from hovering. Bare kana,
+kanji words and ruby readings are marked after sanitizing, while links, code
+blocks, existing buttons and `<rt>` text are left alone. Touch users can tap a
+word once to reveal the pill and tap it again to hear it. The network-backed
+feature can be hidden in 设置 → 音频 → 假名发音.
+
+The first pronunciation of a text downloads an MP3 and needs an internet
+connection. The MP3 is then cached under the app's data directory:
+`%APPDATA%\Cadence\tts`, `~/Library/Application Support/Cadence/tts`, or
+`~/.local/share/Cadence/tts`, depending on the platform. Later plays of the
+same text are entirely offline. Cache files are named by a hash of the
+provider chain, text, voice and prosody settings, not by the text itself.
+
+Privacy: only the short text you clicked (up to 300 characters), plus standard
+request metadata, is sent to Microsoft's Edge read-aloud service. If Edge
+cannot answer, the same text is sent to Baidu Translate and then Google
+Translate, in that order. The card, note, deck and surrounding content are
+never sent. These are online consumer services rather than guaranteed APIs,
+so they can be rate-limited or change; if all of them are unavailable, the
+pill says so and cached pronunciations continue to work. The rest of Cadence
+does not depend on them.
+
+## Sound
+
+Audio plays from Go, so speed, pitch preservation and volume behave the same
+on every platform. A card's sounds play by themselves when the card appears
+and again when it is turned over (设置 → 音频), `R` plays them again, and `L`
+repeats them until the next card — which is what shadowing a phrase and
+singing along with a warm-up both need. A card with several sounds plays them
+in order.
+
+Pronunciation audio is separate from a card's own sounds: it never autoplays
+with the card, and it is one-shot even when `L` has card audio looping. The
+same Go decoder and playback settings handle both cached MP3s and the card's
+own files.
+
+The decks that ship with the app bring their own audio, synthesized in Go from
+equal-tempered pitches (A4 = 440 Hz): warm-up scales and arpeggios in three
+keys, a siren, reference pitches, intervals for ear training and a breathing
+pacer. Nothing is downloaded and nothing is bundled from someone else's
+recording.
+
+## Cadence Quest
+
+`Q` opens a small RPG layer around the real review loop. Answering a non-Again
+card builds a combo; five in a row enters **FEVER**, which doubles XP. A combo
+shield bought with star coins can absorb one Again without breaking the
+streak.
+
+Levels are no longer just numbers. Every level automatically grants a growth
+supply of star coins and, on regular milestones, shields or streak freezes;
+rank changes unlock a new title and badge. The Quest screen and the sidebar
+both show the next unlock and the exact XP gap, while the review footer keeps
+the same progress strip visible during study. Today's XP also opens three
+momentum chests (30 / 80 / 150 XP), and weekly goals at 250 / 600 / 1000 XP
+give a longer target. The first card of each day adds a bonus.
+
+Missing a day consumes streak freezes (one per missed day) when the learner
+owns enough of them; otherwise the current streak restarts but the best streak
+and all achievements remain. Freezes and shields are sold in the Quest shop
+and also drop from level, streak and chest rewards. Daily quests, six
+permanent achievements, study streaks, level rewards and every claimed chest
+persist in `game.json` beside the collection.
+
+The points are deliberately tied to FSRS reviews, not to a separate toy
+collection: a level-up means cards were actually answered. Quest is optional;
+with it ignored, review, scheduling and statistics are unchanged. Lightweight
+combo, FEVER, level, achievement and shield cues are synthesized locally in Go
+and can be turned off in Settings.
+
+![Koto, the Cadence Quest study fox](docs/assets/mascot-preview.png)
+
+![Koto's four-frame idle loop](docs/assets/mascot-idle.gif)
+
+`docs/cadence-quest.html` is the standalone design prototype that informed the
+native screen; the shipped `Quest` route is the version wired to the database,
+FSRS and the desktop UI.
 
 ## How it is built
 
@@ -43,13 +198,18 @@ internal/
   fsrs/                     the memory model: stability, difficulty, intervals
   sched/                    the policy on top: learning steps, fuzz, labels
   store/                    SQLite: decks, notes, cards, reviews, stats, import/export
-  render/                   Markdown + cloze + math + highlighting, then sanitizing
+    library/                the decks that ship with the app, in the app's Markdown deck format
+    seed.go                 the demo decks, and the media they play
+    synth.go                reference tones, scales and the breathing pacer, generated in Go
+  render/                   Markdown + cloze + math + highlighting + Japanese, then sanitizing
   mathml/                   LaTeX to MathML, so formulas need no JavaScript
   media/                    the card page, the media scheme, and audio playback
+  tts/                      TTS providers/fallbacks, validation and MP3 cache
   llm/                      one interface over OpenAI, Anthropic and Gemini wire formats
   ai/                       provider settings, keys, prompts, and draft validation
   app/                      the window: sidebar, review, browser, stats, settings
 tools/cardpreview/          writes a static page of sample cards, for design work
+tools/deckpreview/          writes a static page of the shipped decks, for checking content
 ```
 
 ### Three layers, each doing what it is good at
@@ -76,10 +236,11 @@ shows it is created with `PageOptions{Untrusted: true}`:
 
 The few things the page needs are ordinary same-origin requests that the
 protocol handler checks against the page it made: `/state` for what to show,
-`/play` for a sound, `/key` for a review key, `/open` for a link. Card HTML is
-also sanitized against a whitelist before it reaches the page, so `<script>`,
-`on*` attributes and `javascript:` links never arrive at all. Two layers, and
-neither alone would be enough.
+`/play` for a sound, `/speak` for a short pronunciation, `/key` for a review
+key, `/open` for a link. `/speak` accepts only a bounded text body and never a
+URL or file path. Card HTML is also sanitized against a whitelist before it
+reaches the page, so `<script>`, `on*` attributes and `javascript:` links never
+arrive at all. Two layers, and neither alone would be enough.
 
 ### Audio plays from Go
 

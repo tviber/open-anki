@@ -128,6 +128,12 @@ func (db *DB) importJSON(ctx context.Context, path string) (ImportResult, error)
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return res, fmt.Errorf("不是有效的 JSON 备份：%w", err)
 	}
+	return db.importBackup(ctx, file)
+}
+
+// importBackup writes a parsed backup into the collection.
+func (db *DB) importBackup(ctx context.Context, file backupFile) (ImportResult, error) {
+	var res ImportResult
 	if len(file.Notes) == 0 {
 		return res, fmt.Errorf("备份里没有笔记")
 	}
@@ -146,10 +152,11 @@ func (db *DB) importJSON(ctx context.Context, path string) (ImportResult, error)
 	for i, n := range file.Notes {
 		deck := deckByName[n.Deck]
 		if deck == nil {
-			deck, err = db.ensureDeck(ctx, n.Deck)
+			created, err := db.ensureDeck(ctx, n.Deck)
 			if err != nil {
 				return res, err
 			}
+			deck = created
 			deckByName[n.Deck] = deck
 		}
 		note := &Note{
@@ -287,27 +294,41 @@ func sanitizeFile(name string) string {
 }
 
 func (db *DB) importMarkdown(ctx context.Context, path string) (ImportResult, error) {
-	var res ImportResult
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return res, err
+		return ImportResult{}, err
 	}
-	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(path), ".md"), ".markdown")
+	return db.importMarkdownText(ctx, string(raw), name)
+}
+
+// markdownNote is a parsed note plus the deck path its file assigned to it.
+// Parsing is separate from saving so the library importer can check which
+// notes are already present before writing anything.
+type markdownNote struct {
+	DeckPath string
+	Note
+}
+
+// parseMarkdownNotes reads a Markdown deck. fallbackDeck names the deck of a
+// file that starts with a note instead of a "# Deck:" line.
+func parseMarkdownNotes(text, fallbackDeck string) []markdownNote {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
 
 	lines := strings.Split(text, "\n")
-	deckPath := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(path), ".md"), ".markdown")
+	deckPath := fallbackDeck
 	model := render.Basic
 	var tags []string
 	var body []string
-	count := 0
+	var out []markdownNote
 
-	flush := func() error {
+	flush := func() {
 		content := strings.TrimSpace(strings.Join(body, "\n"))
 		body = nil
 		if content == "" {
-			return nil
+			return
 		}
-		note := &Note{Model: model, Tags: tags}
+		note := Note{Model: model, Tags: tags}
 		if model == render.Cloze {
 			note.Text = content
 		} else {
@@ -318,34 +339,21 @@ func (db *DB) importMarkdown(ctx context.Context, path string) (ImportResult, er
 			}
 		}
 		if strings.TrimSpace(note.Front+note.Text) == "" {
-			return nil
+			return
 		}
-		deck, err := db.ensureDeck(ctx, deckPath)
-		if err != nil {
-			return err
-		}
-		note.Deck = deck.ID
-		if err := db.SaveNote(ctx, note); err != nil {
-			return err
-		}
-		count++
-		return nil
+		out = append(out, markdownNote{DeckPath: deckPath, Note: note})
 	}
 
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(trimmed, "# Deck:"):
-			if err := flush(); err != nil {
-				return res, err
-			}
+			flush()
 			deckPath = strings.TrimSpace(strings.TrimPrefix(trimmed, "# Deck:"))
 			model = render.Basic
 			tags = nil
 		case strings.HasPrefix(trimmed, "## "):
-			if err := flush(); err != nil {
-				return res, err
-			}
+			flush()
 			model = render.Basic
 			tags = nil
 		case strings.HasPrefix(trimmed, "<!-- cadence:"):
@@ -355,12 +363,24 @@ func (db *DB) importMarkdown(ctx context.Context, path string) (ImportResult, er
 			body = append(body, line)
 		}
 	}
-	if err := flush(); err != nil {
-		return res, err
+	flush()
+	return out
+}
+
+// importMarkdownText reads a Markdown deck and saves every note it contains.
+func (db *DB) importMarkdownText(ctx context.Context, text, fallbackDeck string) (ImportResult, error) {
+	parsed := parseMarkdownNotes(text, fallbackDeck)
+	for i := range parsed {
+		deck, err := db.ensureDeck(ctx, parsed[i].DeckPath)
+		if err != nil {
+			return ImportResult{}, err
+		}
+		parsed[i].Deck = deck.ID
+		if err := db.SaveNote(ctx, &parsed[i].Note); err != nil {
+			return ImportResult{}, err
+		}
 	}
-	res.Notes = count
-	res.Cards = count
-	return res, nil
+	return ImportResult{Notes: len(parsed), Cards: len(parsed)}, nil
 }
 
 func parseNoteMeta(meta string) (render.Model, []string) {

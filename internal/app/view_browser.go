@@ -15,6 +15,7 @@ type Browse struct {
 	Query    string
 	Results  []store.NoteRow
 	Selected int
+	Detail   bool
 	card     store.Card
 	Loading  bool
 	Total    int
@@ -23,6 +24,10 @@ type Browse struct {
 }
 
 func (a *App) browserView(c *ui.Context, t *ui.Theme) {
+	if a.compact {
+		a.mobileBrowserView(c, t)
+		return
+	}
 	ui.Column(c).Fill().Children(func() {
 		a.browserHeader(c, t)
 		ui.Box(c).Height(1).FillWidth().Background(t.Border)
@@ -35,6 +40,10 @@ func (a *App) browserView(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *App) browserHeader(c *ui.Context, t *ui.Theme) {
+	if a.compact {
+		a.mobileBrowserHeader(c, t)
+		return
+	}
 	ui.Row(c).Padding(18, 24, 14, 24).Gap(10).AlignItems(ui.Center).Children(func() {
 		field := ui.SearchField(c, &a.browse.Query).Placeholder("搜索卡片、标签、牌组…").
 			Grow(1).MaxWidth(560).Bind(&a.browse.handle)
@@ -59,12 +68,21 @@ func (a *App) browserList(c *ui.Context, t *ui.Theme) {
 	list.Key = func(i int) any { return a.browse.Results[i].ID }
 	list.Label = func(i int) string { return a.browse.Results[i].Title() }
 
-	ui.Column(c).Width(430).FillHeight().Children(func() {
+	col := ui.Column(c).FillHeight()
+	if a.compact {
+		col.FillWidth()
+	} else {
+		col.Width(430)
+	}
+	col.Children(func() {
 		el := ui.List(c, list, len(a.browse.Results)).Rows(func(row ui.ListRow) {
 			a.browserRow(row, t)
 		})
 		if el.Changed() {
 			a.selectNote(a.browse.Selected)
+			if a.compact {
+				a.browse.Detail = true
+			}
 		}
 		if el.Submitted() {
 			a.openEditorNote(a.browse.Results[a.browse.Selected].ID)
@@ -90,13 +108,20 @@ func (a *App) browserRow(row ui.ListRow, t *ui.Theme) {
 	}
 	deckPath := strings.ReplaceAll(n.DeckPath, "::", " › ")
 
-	ui.Column(c).Padding(9, 14, 9, 14).Gap(3).Children(func() {
+	if a.compact {
+		a.mobileBrowserRow(row, t, n, deckPath, titleColor, metaColor)
+		return
+	}
+
+	padY, padX := float32(9), float32(14)
+	titleSize, metaSize := float32(12.5), float32(10.5)
+	ui.Column(c).Padding(padY, padX, padY, padX).Gap(3).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			title := n.Title()
 			if title == "" {
 				title = "（无标题）"
 			}
-			ui.Text(c, title).FontSize(12.5).NoWrap().MaxLines(1).TextColor(titleColor)
+			ui.Text(c, title).FontSize(titleSize).NoWrap().MaxLines(1).TextColor(titleColor)
 			ui.Spacer(c)
 			if n.New > 0 {
 				label := fmt.Sprintf("%d 新", n.New)
@@ -116,15 +141,15 @@ func (a *App) browserRow(row ui.ListRow, t *ui.Theme) {
 			}
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, deckPath).FontSize(10.5).TextColor(metaColor).NoWrap().MaxLines(1)
+			ui.Text(c, deckPath).FontSize(metaSize).TextColor(metaColor).NoWrap().MaxLines(1)
 			if len(n.Tags) > 0 {
-				ui.Text(c, "·").FontSize(10.5).TextColor(metaColor)
-				ui.Text(c, strings.Join(n.Tags, " ")).FontSize(10.5).TextColor(metaColor).
+				ui.Text(c, "·").FontSize(metaSize).TextColor(metaColor)
+				ui.Text(c, strings.Join(n.Tags, " ")).FontSize(metaSize).TextColor(metaColor).
 					NoWrap().MaxLines(1)
 			}
 			ui.Spacer(c)
 			if n.Model == render.Cloze {
-				ui.Text(c, "挖空").FontSize(9.5).TextColor(metaColor)
+				ui.Text(c, "挖空").FontSize(metaSize - 1).TextColor(metaColor)
 			}
 		})
 	})
@@ -145,7 +170,7 @@ func (a *App) browserPreview(c *ui.Context, t *ui.Theme) {
 
 		ui.Row(c).Padding(14, 22, 12, 22).Gap(8).AlignItems(ui.Center).Children(func() {
 			side := a.pref.BrowserSide
-			if ui.Segmented(c, &side, "问题", "答案").Changed() {
+			if ui.Segmented(c, &side, "问题", "答案").Label("卡片面").Changed() {
 				a.pref.BrowserSide = side
 				a.savePrefsQuiet()
 				a.pushCard(false)
@@ -188,7 +213,11 @@ func (a *App) deleteBar(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *App) emptyState(c *ui.Context, t *ui.Theme, title, body string) {
-	ui.Column(c).Fill().Center().Gap(6).Padding(40).Children(func() {
+	pad := float32(40)
+	if a.compact {
+		pad = 24
+	}
+	ui.Column(c).Fill().Center().Gap(6).Padding(pad).Children(func() {
 		ui.Text(c, title).FontSize(15).Bold().TextColor(t.Text)
 		ui.Text(c, body).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(360)
 	})
@@ -235,6 +264,8 @@ func (a *App) deleteNote(id string) {
 		return
 	}
 	a.refresh(a.ctx)
+	a.browse.Detail = false
+	a.confirmDelete = ""
 	a.search()
 	a.pushCard(false)
 }

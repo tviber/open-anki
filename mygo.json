@@ -12,5 +12,12 @@
     "categories": ["Education", "Utility"],
     "webview": true,
     "command": ["cadence"]
+  },
+  "ios": {
+    "minimumSystemVersion": "17.0",
+    "orientations": ["portrait"],
+    "launchScreen": {
+      "background": "#ffffff"
+    }
   }
 }

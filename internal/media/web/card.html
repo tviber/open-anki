@@ -18,6 +18,11 @@
     --radius: 12px;
     --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
             "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    /* Japanese text needs Japanese glyph shapes: the same code point is drawn
+       differently in a Chinese font, and a learner reads the difference. */
+    --font-ja: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI",
+               "Yu Gothic", "Meiryo", "Noto Sans JP", "Noto Sans CJK JP",
+               var(--font);
     --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Cascadia Code", Menlo,
             Consolas, "Liberation Mono", monospace;
   }
@@ -90,7 +95,9 @@
   h3 { font-size: 1.16em; }
   h4 { font-size: 1.04em; }
   h5, h6 { font-size: .96em; color: var(--muted); }
-  a { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+  /* A long URL has no space to break at, so it would otherwise push the card
+     wider than the screen: a resource card is mostly URLs. */
+  a { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); overflow-wrap: anywhere; }
   a:hover { border-bottom-color: var(--accent); }
   strong, b { font-weight: 620; }
   em { font-style: italic; }
@@ -195,6 +202,39 @@
     margin: 0 .04em;
     font-weight: 560;
   }
+
+  /* Japanese: a reading above the kanji, and a pitch contour beside a word. */
+  :lang(ja) {
+    font-family: var(--font-ja);
+    line-break: strict;
+    word-break: normal;
+  }
+  ruby { ruby-align: center; }
+  rt {
+    font-size: .52em;
+    font-weight: 400;
+    color: var(--muted);
+    letter-spacing: 0;
+  }
+  rp { display: none; }
+  .pitch { white-space: nowrap; }
+  /* The page's img rule centers images as blocks; a contour belongs in the
+     line, right after the word it describes. */
+  .pitch-line {
+    display: inline-block;
+    height: 1.3em;
+    width: auto;
+    max-width: none;
+    vertical-align: -.34em;
+    margin: 0 .1em 0 .16em;
+    border-radius: 0;
+  }
+  .pitch-num {
+    font-size: .6em;
+    color: var(--muted);
+    vertical-align: .5em;
+    font-variant-numeric: tabular-nums;
+  }
   mark.cloze.is-blank {
     background: color-mix(in srgb, var(--accent) 13%, transparent);
     color: color-mix(in srgb, var(--accent) 88%, var(--fg));
@@ -246,15 +286,79 @@
     justify-content: center;
     width: 18px;
     height: 18px;
-    font-size: 10px;
     border-radius: 50%;
     color: var(--accent);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .audio-icon::before,
+  .speak-icon::before {
+    content: "";
+    width: 11px;
+    height: 11px;
+    background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='black' d='M2 6h2.2L7.5 3v10L4.2 10H2z'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' d='M9.8 5.7c.9.7.9 3.9 0 4.6M11.5 4.2c2 1.7 2 6 0 7.6'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='black' d='M2 6h2.2L7.5 3v10L4.2 10H2z'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' d='M9.8 5.7c.9.7.9 3.9 0 4.6M11.5 4.2c2 1.7 2 6 0 7.6'/%3E%3C/svg%3E") center / contain no-repeat;
   }
   .audio.playing .audio-icon { animation: pulse 1.1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .45; } }
   .audio-label { font-variant-numeric: tabular-nums; opacity: .92; }
   .audio-failed { color: #c2410c; border-color: #fdba74; }
+
+  /* Japanese pronunciation is opt-in: hovering marks text, but only the
+     small pill plays anything. The wrapper is inline so card layout and
+     selection are unchanged. */
+  [data-speak] { cursor: help; }
+  [data-speak]:hover {
+    text-decoration: underline dotted color-mix(in srgb, var(--accent) 55%, transparent);
+    text-underline-offset: .18em;
+  }
+  .speak-pill {
+    position: fixed;
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: min(72vw, 280px);
+    padding: 5px 11px 5px 8px;
+    border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: 0 4px 16px color-mix(in srgb, #000 13%, transparent);
+    font: inherit;
+    font-size: 12.5px;
+    line-height: 1.35;
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .speak-pill[hidden] { display: none; }
+  .speak-pill:hover {
+    background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+    border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
+  }
+  .speak-pill:active { transform: scale(.985); }
+  .speak-pill:disabled { cursor: progress; opacity: .82; }
+  .speak-pill.speaking .speak-icon { animation: pulse 1s ease-in-out infinite; }
+  .speak-pill.failed {
+    color: #c2410c;
+    border-color: #fdba74;
+  }
+  .speak-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--accent) 13%, transparent);
+  }
+  .speak-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
 
   .empty {
     color: var(--muted);
@@ -322,6 +426,25 @@
     .content { transition: none !important; }
     mark.cloze.is-revealed { animation: none; }
     .audio.playing .audio-icon { animation: none; }
+    .speak-pill.speaking .speak-icon { animation: none; }
+  }
+  @media (max-width: 520px) {
+    .stage {
+      padding: 22px 18px 28px;
+      scrollbar-gutter: auto;
+    }
+    body {
+      font-size: 16px;
+      line-height: 1.64;
+    }
+    ::-webkit-scrollbar { width: 0; height: 0; }
+  }
+  @media (pointer: coarse) {
+    .audio {
+      min-height: 44px;
+      padding: 8px 16px 8px 12px;
+    }
+    .speak-pill { min-height: 44px; }
   }
 </style>
 </head>
@@ -338,6 +461,10 @@
       <div class="ai-err" id="ai-err" hidden></div>
     </div>
   </div>
+  <button class="speak-pill" id="speak-pill" type="button" hidden>
+    <span class="speak-icon" aria-hidden="true"></span>
+    <span class="speak-text" id="speak-text" aria-live="polite">听发音</span>
+  </button>
 
 <script>
 (function () {
@@ -351,6 +478,151 @@
   var aiLabel = document.getElementById("ai-label");
   var aiHint = document.getElementById("ai-hint");
   var aiErr = document.getElementById("ai-err");
+
+  var speakPill = document.getElementById("speak-pill");
+  var speakText = document.getElementById("speak-text");
+  var speechAvailable = false;
+  var speakTarget = null;
+  var speakSeq = 0;
+  var speakHideTimer = 0;
+  var speakResetTimer = 0;
+
+  function cancelSpeakTimers() {
+    clearTimeout(speakHideTimer);
+    clearTimeout(speakResetTimer);
+  }
+
+  function hideSpeakPill() {
+    speakSeq++;
+    cancelSpeakTimers();
+    speakPill.hidden = true;
+    speakPill.disabled = false;
+    speakPill.classList.remove("speaking", "failed");
+    speakPill.removeAttribute("title");
+    speakText.textContent = "听发音";
+    speakTarget = null;
+  }
+
+  function scheduleSpeakHide(ms) {
+    if (speakPill.disabled) return;
+    cancelSpeakTimers();
+    speakHideTimer = setTimeout(hideSpeakPill, ms);
+  }
+
+  function placeSpeakPill(target) {
+    var rect = target.getBoundingClientRect();
+    if (!rect.width && !rect.height) {
+      speakPill.hidden = true;
+      return;
+    }
+    var width = speakPill.offsetWidth;
+    var height = speakPill.offsetHeight;
+    var x = Math.min(Math.max(rect.left + rect.width / 2, width / 2 + 8),
+                     window.innerWidth - width / 2 - 8);
+    var above = rect.top >= height + 12;
+    speakPill.style.left = x + "px";
+    speakPill.style.top = (above ? rect.top - 6 : rect.bottom + 6) + "px";
+    speakPill.style.transform = above ? "translate(-50%, -100%)" : "translate(-50%, 0)";
+  }
+
+  function showSpeakPill(target) {
+    if (!speechAvailable || !target || speakPill.disabled) return;
+    var text = (target.getAttribute("data-speak") || "").trim();
+    if (!text) return;
+    cancelSpeakTimers();
+    if (speakTarget === target && !speakPill.hidden) {
+      placeSpeakPill(target);
+      return;
+    }
+    speakTarget = target;
+    speakPill.classList.remove("speaking", "failed");
+    speakPill.removeAttribute("title");
+    speakPill.disabled = false;
+    speakText.textContent = "听发音";
+    speakPill.hidden = false;
+    placeSpeakPill(target);
+  }
+
+  function closestSpeak(target) {
+    return target && target.closest ? target.closest("[data-speak]") : null;
+  }
+
+  function playSpeech() {
+    if (!speechAvailable || !speakTarget) return;
+    var text = (speakTarget.getAttribute("data-speak") || "").trim();
+    if (!text) return;
+    var seq = ++speakSeq;
+    cancelSpeakTimers();
+    speakPill.disabled = true;
+    speakPill.classList.remove("failed");
+    speakPill.classList.add("speaking");
+    speakPill.removeAttribute("title");
+    speakText.textContent = "合成中…";
+    fetch("speak", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+      body: text
+    }).then(function (response) {
+      if (response.ok) return;
+      return response.json().catch(function () { return {}; }).then(function (body) {
+        throw new Error(body.error || "发音暂不可用");
+      });
+    }).then(function () {
+      if (seq !== speakSeq) return;
+      speakPill.disabled = false;
+      speakText.textContent = "播放中";
+      speakResetTimer = setTimeout(function () {
+        speakPill.classList.remove("speaking");
+        speakText.textContent = "听发音";
+        scheduleSpeakHide(900);
+      }, 900);
+    }).catch(function (err) {
+      if (seq !== speakSeq) return;
+      speakPill.disabled = false;
+      speakPill.classList.remove("speaking");
+      speakPill.classList.add("failed");
+      var message = err && err.message ? err.message : "发音暂不可用";
+      if (/网络|服务|fetch|network|load failed/i.test(message)) {
+        speakText.textContent = "网络不可用，稍后再试";
+      } else {
+        speakText.textContent = message;
+      }
+      speakPill.title = message;
+      scheduleSpeakHide(4200);
+    });
+  }
+
+  speakPill.addEventListener("pointerenter", cancelSpeakTimers);
+  speakPill.addEventListener("pointerleave", function () { scheduleSpeakHide(220); });
+  speakPill.addEventListener("click", playSpeech);
+
+  document.addEventListener("pointerover", function (event) {
+    if (speakPill.contains(event.target)) {
+      cancelSpeakTimers();
+      return;
+    }
+    var target = closestSpeak(event.target);
+    if (target) showSpeakPill(target);
+  });
+  document.addEventListener("pointerout", function (event) {
+    var target = closestSpeak(event.target);
+    if (!target) return;
+    var next = event.relatedTarget;
+    if (next && (target.contains(next) || speakPill.contains(next))) {
+      cancelSpeakTimers();
+      return;
+    }
+    scheduleSpeakHide(180);
+  });
+
+  // Touch has no real hover: one tap reveals the pill, the next plays it.
+  document.addEventListener("pointerup", function (event) {
+    if (event.pointerType === "mouse") return;
+    var target = closestSpeak(event.target);
+    if (target) showSpeakPill(target);
+  });
+  window.addEventListener("scroll", function () { scheduleSpeakHide(0); }, true);
 
   function apply(colors) {
     if (!colors) return;
@@ -366,6 +638,8 @@
     if (!payload) return;
     if (payload.theme) document.documentElement.setAttribute("data-theme", payload.theme);
     apply(payload.colors);
+    speechAvailable = payload.speech === true;
+    hideSpeakPill();
 
     var same = payload.seq === lastSeq;
     lastSeq = payload.seq;
@@ -465,7 +739,8 @@
   // forwarded to the app, which owns the session.
   var keys = {
     " ": "space", "Spacebar": "space", "Enter": "enter", "Escape": "escape",
-    "1": "1", "2": "2", "3": "3", "4": "4", "u": "u", "U": "u", "e": "e", "E": "e"
+    "1": "1", "2": "2", "3": "3", "4": "4", "u": "u", "U": "u", "e": "e", "E": "e",
+    "r": "r", "R": "r", "l": "l", "L": "l", "q": "q", "Q": "q"
   };
   document.addEventListener("keydown", function (event) {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -473,6 +748,9 @@
     if (!name) return;
     if (event.key === " " && event.target && event.target.classList && event.target.classList.contains("audio")) {
       return; // let the focused button be pressed normally
+    }
+    if ((event.key === " " || event.key === "Enter") && event.target === speakPill) {
+      return;
     }
     event.preventDefault();
     fetch("key?k=" + name, { method: "POST" }).catch(function () {});

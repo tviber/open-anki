@@ -32,6 +32,7 @@ func (a *App) sidebar(c *ui.Context, t *ui.Theme) {
 		})
 
 		a.todayCard(c, t)
+		a.questHudCard(c, t)
 
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(6, 10, 12, 10).Gap(1).Children(func() {
@@ -92,14 +93,16 @@ func (a *App) deckSection(c *ui.Context, t *ui.Theme) {
 	ui.Row(c).Height(24).Padding(4, 6, 3, 6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "牌组").FontSize(10).Bold().TextColor(t.TextMuted)
 		ui.Spacer(c)
-		ui.MenuButton(c, "＋", func(m *ui.Menu) {
+		add := ui.ButtonBase(c).Label("新建").Size(24, 24).Radius(6)
+		add.Children(func() { icon(c, iconPlus).Size(13, 13).TextColor(t.TextMuted) })
+		add.PopoverMenuButton(func(m *ui.Menu) {
 			if m.Item("新建卡片…").Chosen() {
 				a.openEditorNew(a.deckPath)
 			}
 			if m.Item("新建牌组…").Chosen() {
 				a.openDeckDialog("", a.deckPath)
 			}
-		}).FontSize(11).Height(22).Padding(0, 6)
+		})
 	})
 	for _, d := range a.roots() {
 		a.deckNode(c, t, d, 0)
@@ -215,10 +218,14 @@ func (a *App) deckNode(c *ui.Context, t *ui.Theme, d *store.Deck, depth int) {
 		}
 	})
 
-	if chevron.Valid() && chevron.Clicked() {
+	if row.Clicked() {
+		if len(kids) > 0 {
+			a.toggleCollapsed(d.Path)
+		} else {
+			a.openDeck(d.Path)
+		}
+	} else if chevron.Valid() && chevron.Clicked() {
 		a.toggleCollapsed(d.Path)
-	} else if row.Clicked() {
-		a.openDeck(d.Path)
 	}
 
 	if !a.isCollapsed(d.Path) {
@@ -238,6 +245,7 @@ func countBadgeColor(t *ui.Theme, selected bool) ui.Color {
 func (a *App) toolSection(c *ui.Context, t *ui.Theme) {
 	ui.Box(c).Height(12)
 	ui.Text(c, "工具").FontSize(10).Bold().TextColor(t.TextMuted).Padding(4, 6, 3, 6)
+	a.toolItem(c, t, RouteQuest, "Quest", "Q")
 	a.toolItem(c, t, RouteBrowse, "浏览", "⌘F")
 	a.toolItem(c, t, RouteGenerate, "从材料生成", "")
 	a.toolItem(c, t, RouteStats, "统计", "")
@@ -338,6 +346,8 @@ func (a *App) sidebarFooter(c *ui.Context, t *ui.Theme) {
 
 func iconFor(r Route) *ui.SVG {
 	switch r {
+	case RouteQuest:
+		return iconTrophy
 	case RouteBrowse:
 		return iconLayers
 	case RouteGenerate:

@@ -49,6 +49,10 @@ func (a *App) loadStats() {
 }
 
 func (a *App) statsView(c *ui.Context, t *ui.Theme) {
+	if a.compact {
+		a.statsCompact(c, t)
+		return
+	}
 	ui.Column(c).Fill().Children(func() {
 		ui.Column(c).Padding(20, 26, 12, 26).Gap(6).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
@@ -77,6 +81,10 @@ func (a *App) statsView(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *App) statTiles(c *ui.Context, t *ui.Theme) {
+	if a.compact {
+		a.statTilesCompact(c, t)
+		return
+	}
 	today := a.stats.Today
 	goal := a.pref.DailyGoal
 	accuracy, accuracyColor := percent(today.Accuracy), t.Success
@@ -112,6 +120,10 @@ func percent(v float64) string {
 }
 
 func (a *App) card(c *ui.Context, t *ui.Theme, title, sub string, fn func()) {
+	if a.compact {
+		a.cardCompact(c, t, title, sub, fn)
+		return
+	}
 	ui.Column(c).Padding(16, 18).Radius(11).Background(t.Background).
 		Border(1, t.Border).Gap(12).Children(func() {
 		ui.Row(c).AlignItems(ui.Baseline).Gap(8).Children(func() {
@@ -136,7 +148,10 @@ func (a *App) heatmapCard(c *ui.Context, t *ui.Theme) {
 				max = d.Count
 			}
 		}
-		const cell, gap = 11.0, 3.0
+		cell, gap := float32(11), float32(3)
+		if a.compact {
+			cell, gap = 8, 2
+		}
 		// Columns are weeks: the first day is a Monday.
 		weeks := (len(days) + 6) / 7
 		ui.Row(c).Gap(gap).AlignItems(ui.Start).Children(func() {
@@ -342,9 +357,13 @@ func (a *App) deckBreakdown(c *ui.Context, t *ui.Theme) {
 			if counts.Total == 0 {
 				continue
 			}
+			labelWidth := float32(220)
+			if a.compact {
+				labelWidth = 116
+			}
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, d.Path).FontSize(11).TextColor(t.Text).
-					Width(220).NoWrap().MaxLines(1)
+					Width(labelWidth).NoWrap().MaxLines(1)
 				ui.Box(c).Grow(1).Height(6).Radius(3).Background(t.Text.Alpha(0.06)).Children(func() {
 					ui.Box(c).Height(6).WidthPercent(float32(counts.Total) / float32(maxTotal) * 100).
 						Radius(3).Background(t.Accent.Alpha(0.75))

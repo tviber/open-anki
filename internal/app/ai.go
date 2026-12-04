@@ -130,12 +130,34 @@ func newAIState(ctx context.Context, db *store.DB, dataDir string) *aiState {
 		}
 	}
 	cfg.Normalize()
+	applyDeckDefaults(&cfg)
 	keys := ai.NewKeys(dataDir)
 	return &aiState{
 		cfg:    cfg,
 		keys:   keys,
 		svc:    ai.New(cfg, keys),
 		models: map[string]string{},
+	}
+}
+
+// deckStudyDefaults are the study notes the decks that ship with the app come
+// with. They are filled in at every start and never overwrite a note the user
+// wrote for that deck, so the presets are there until they are replaced.
+var deckStudyDefaults = map[string]string{
+	"日语入门": "这是日语课。讲解用中文，例句用日语并标出假名读音；说到单词时给出音调（平板 / 头高 / 中高 / 尾高）和一个真实例句；不要把中文语序直接套进日语。",
+	"唱歌技巧": "这是声乐课。讲解用中文，术语保留英文并给出中文译名；说到练习时给出具体步骤、时长和「做对了的标志」；说到健康问题时只讲警告信号和何时就医，不做诊断。",
+	"学习资源": "这是资源导航。回答时优先推荐卡片里已经列出的免费资源，并说明它为什么适合初学者；不要推荐付费或无法核实的东西。",
+}
+
+func applyDeckDefaults(cfg *ai.Config) {
+	for deck, note := range deckStudyDefaults {
+		if strings.TrimSpace(cfg.Decks[deck]) != "" {
+			continue
+		}
+		if cfg.Decks == nil {
+			cfg.Decks = map[string]string{}
+		}
+		cfg.Decks[deck] = note
 	}
 }
 

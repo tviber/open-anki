@@ -14,7 +14,7 @@ func (a *App) stepper(c *ui.Context, t *ui.Theme, value, lo, hi, step int) (int,
 			minus.Background(t.Text.Alpha(0.06))
 		}
 		minus.Children(func() {
-			ui.Text(c, "−").FontSize(13).TextColor(t.TextMuted)
+			icon(c, iconMinus).Size(12, 12).TextColor(t.TextMuted)
 		})
 		if minus.Clicked() && value-step >= lo {
 			value -= step
@@ -29,7 +29,7 @@ func (a *App) stepper(c *ui.Context, t *ui.Theme, value, lo, hi, step int) (int,
 			plus.Background(t.Text.Alpha(0.06))
 		}
 		plus.Children(func() {
-			ui.Text(c, "+").FontSize(13).TextColor(t.TextMuted)
+			icon(c, iconPlus).Size(12, 12).TextColor(t.TextMuted)
 		})
 		if plus.Clicked() && value+step <= hi {
 			value += step

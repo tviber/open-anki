@@ -57,6 +57,8 @@ var allowed = map[string]bool{
 	"th": true, "td": true, "caption": true, "colgroup": true, "col": true,
 	"figure": true, "figcaption": true, "details": true, "summary": true,
 	"a": true, "img": true, "button": true, "picture": true,
+	// Japanese readings: <ruby>漢字<rp>（</rp><rt>かんじ</rt><rp>）</rp></ruby>.
+	"ruby": true, "rt": true, "rp": true,
 }
 
 var allowedAttrs = map[string]bool{

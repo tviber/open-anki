@@ -22,6 +22,10 @@ func (a *App) generateView(c *ui.Context, t *ui.Theme) {
 		return
 	}
 	g := &a.ai.gen
+	if a.compact {
+		a.generateCompact(c, t, g)
+		return
+	}
 	ui.Column(c).Fill().Children(func() {
 		ui.Column(c).Padding(18, 24, 10, 24).Gap(3).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {

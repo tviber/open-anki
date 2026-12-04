@@ -47,6 +47,7 @@ func newMarkdownPipeline() *markdownPipeline {
 func (p *markdownPipeline) render(src string) string {
 	src, spans := extractMath(src)
 	src = rewriteAudio(src)
+	src = rewriteJapanese(src)
 
 	var buf bytes.Buffer
 	if err := p.md.Convert([]byte(src), &buf); err != nil {
@@ -287,7 +288,7 @@ func audioButton(name string, index, total int) string {
 	}
 	return fmt.Sprintf(
 		`<button class="audio" data-src="media/%s" title="%s" aria-label="播放音频">`+
-			`<span class="audio-icon" aria-hidden="true">▶</span>`+
+			`<span class="audio-icon" aria-hidden="true"></span>`+
 			`<span class="audio-label">%s</span></button>`,
 		escapeAttr(name), escapeAttr(name), escapeHTML(label))
 }

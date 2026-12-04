@@ -68,17 +68,83 @@ func (a *App) editCurrent() {
 
 func (a *App) editorDialog(c *ui.Context, t *ui.Theme) {
 	open := a.edit.Open
+	title := "新建卡片"
+	if a.edit.ID != "" {
+		title = "编辑卡片"
+	}
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(620).Padding(20, 22).Gap(14).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				title := "新建卡片"
-				if a.edit.ID != "" {
-					title = "编辑卡片"
+		if a.compact {
+			ui.Column(c).Width(a.dialogContentWidth(c, t, 620)).
+				Height(a.dialogContentHeight(c, t)).Gap(12).Children(func() {
+				a.dialogTitleRow(c, t, title, &open)
+				if a.edit.Err != "" {
+					ui.Text(c, a.edit.Err).FontSize(11).TextColor(t.Danger).MaxLines(2)
 				}
-				ui.Text(c, title).FontSize(15).Bold()
-				ui.Spacer(c)
-				ui.Text(c, "Esc 关闭").FontSize(10).TextColor(t.TextMuted)
+
+				a.dialogScrollBody(c, 12, func() {
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "牌组").FontSize(11).TextColor(t.TextMuted)
+						paths := make([]string, 0, len(a.decks))
+						for _, d := range a.decks {
+							paths = append(paths, d.Path)
+						}
+						ui.Select(c, &a.edit.DeckPath, paths).
+							FillWidth().Height(mobileTouch)
+					})
+
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "类型").FontSize(11).TextColor(t.TextMuted)
+						model := 0
+						if a.edit.Model == render.Cloze {
+							model = 1
+						}
+						if ui.Segmented(c, &model, "问答题", "填空题").
+							FillWidth().Height(mobileSegmentedHeight).Label("卡片类型").Changed() {
+							if model == 1 {
+								a.edit.Model = render.Cloze
+							} else {
+								a.edit.Model = render.Basic
+							}
+						}
+					})
+
+					if a.edit.Model == render.Cloze {
+						a.editorField(c, t, "文本", "{{c1::答案}} 表示填空，{{c1::答案::提示}} 带提示", &a.edit.Text, 150)
+						a.editorField(c, t, "补充", "可选，显示在答案后的 Markdown 内容", &a.edit.Extra, 70)
+					} else {
+						a.editorField(c, t, "正面", "支持 Markdown、$公式$ 和 [sound:文件.wav]", &a.edit.Front, 110)
+						a.editorField(c, t, "背面", "答案，同样支持 Markdown", &a.edit.Back, 110)
+					}
+
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "标签").FontSize(11).TextColor(t.TextMuted)
+						ui.TextInput(c, &a.edit.Tags).
+							Placeholder("用空格分隔，例如 go 算法").FillWidth().Height(mobileTouch)
+					})
+				})
+
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					if a.edit.ID != "" {
+						if ui.Button(c, "删除").FontSize(12).Height(mobileTouch).Clicked() {
+							a.deleteNote(a.edit.ID)
+							a.edit.Open = false
+							return
+						}
+					}
+					ui.Spacer(c)
+					if ui.Button(c, "取消").FontSize(12).Height(mobileTouch).Clicked() {
+						a.edit.Open = false
+					}
+					if ui.PrimaryButton(c, "保存").FontSize(12).Height(mobileTouch).Width(88).Clicked() {
+						a.saveEditor()
+					}
+				})
 			})
+			return
+		}
+
+		ui.Column(c).Width(620).Padding(20, 22).Gap(14).Children(func() {
+			a.dialogTitleRow(c, t, title, &open)
 
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "牌组").FontSize(11).TextColor(t.TextMuted).Width(34)
@@ -95,7 +161,7 @@ func (a *App) editorDialog(c *ui.Context, t *ui.Theme) {
 				if a.edit.Model == render.Cloze {
 					model = 1
 				}
-				if ui.Segmented(c, &model, "基础问答", "挖空").Changed() {
+				if ui.Segmented(c, &model, "基础问答", "挖空").Label("卡片类型").Changed() {
 					if model == 1 {
 						a.edit.Model = render.Cloze
 					} else {
@@ -143,6 +209,14 @@ func (a *App) editorDialog(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *App) editorField(c *ui.Context, t *ui.Theme, label, hint string, value *string, height float32) {
+	if a.compact {
+		ui.Column(c).Gap(5).Children(func() {
+			ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, hint).FontSize(10).TextColor(t.TextMuted).MaxLines(2)
+			ui.TextArea(c, value).Height(height).FontSize(12.5).FillWidth()
+		})
+		return
+	}
 	ui.Column(c).Gap(5).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)

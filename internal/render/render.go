@@ -72,7 +72,7 @@ func (r *Renderer) Card(n Note, side Side) string {
 		}
 	}
 	html := r.md.render(src)
-	return Sanitize(html)
+	return annotateSpeak(Sanitize(html))
 }
 
 // Markdown renders a fragment of Markdown to sanitized HTML. It is for content
@@ -82,7 +82,55 @@ func (r *Renderer) Markdown(src string) string {
 	if strings.TrimSpace(src) == "" {
 		return ""
 	}
-	return Sanitize(r.md.render(src))
+	return annotateSpeak(Sanitize(r.md.render(src)))
+}
+
+// AudioFiles lists the sounds one side of a note plays, in the order they
+// appear. The app uses it to play a card's audio by itself, or again at a
+// keystroke, without rendering the card first.
+func AudioFiles(n Note, side Side) []string {
+	var parts []string
+	switch n.Model {
+	case Cloze:
+		parts = append(parts, n.Text)
+		if side == Answer {
+			parts = append(parts, n.Extra)
+		}
+	default:
+		parts = append(parts, n.Front)
+		if side == Answer {
+			parts = append(parts, n.Back, n.Extra)
+		}
+	}
+	var out []string
+	for _, p := range parts {
+		out = append(out, audioNames(p)...)
+	}
+	return out
+}
+
+// audioNames reads the [sound:file] and {{audio:file}} tokens of a fragment.
+func audioNames(src string) []string {
+	var out []string
+	for _, pair := range [][2]string{{"[sound:", "]"}, {"{{audio:", "}}"}} {
+		rest := src
+		for {
+			start := strings.Index(rest, pair[0])
+			if start < 0 {
+				break
+			}
+			rest = rest[start+len(pair[0]):]
+			end := strings.Index(rest, pair[1])
+			if end < 0 {
+				break
+			}
+			if name := strings.TrimSpace(rest[:end]); name != "" {
+				out = append(out, name)
+			}
+			rest = rest[end+len(pair[1]):]
+		}
+	}
+	return out
 }
 
 // Plain returns the text of a note without markup, for list previews and

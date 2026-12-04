@@ -15,6 +15,10 @@ mygo_windows_*.syso
 /cards-*.html
 /shot*.png
 /scratch/
+/.research_tmp/
 
 # WorkBuddy local notes
 /.workbuddy/
+
+# Local, machine-specific agent notes (never commit)
+/AGENTS.local.md

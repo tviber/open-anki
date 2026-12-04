@@ -13,10 +13,12 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"openanki/internal/game"
 	"openanki/internal/media"
 	"openanki/internal/render"
 	"openanki/internal/sched"
 	"openanki/internal/store"
+	"openanki/internal/tts"
 )
 
 // Route is the screen shown beside the sidebar.
@@ -24,6 +26,7 @@ type Route int
 
 const (
 	RouteStudy Route = iota
+	RouteQuest
 	RouteBrowse
 	RouteGenerate
 	RouteStats
@@ -38,8 +41,16 @@ type Prefs struct {
 	ThemeMode     string  `json:"theme"`
 	AudioSpeed    float64 `json:"audioSpeed"`
 	PreservePitch bool    `json:"preservePitch"`
-	BrowserSide   int     `json:"browserSide"` // 0 question, 1 answer
-	ShowHints     bool    `json:"showHints"`
+	// AutoPlay plays a card's sound as soon as the card is on screen, which
+	// is how a language deck is meant to be used.
+	AutoPlay bool `json:"autoPlay"`
+	// LoopAudio repeats a card's sound until the next card, for a phrase to
+	// shadow or an exercise to sing along with.
+	LoopAudio   bool `json:"loopAudio"`
+	KanaSpeech  bool `json:"kanaSpeech"`
+	GameSounds  bool `json:"gameSounds"`
+	BrowserSide int  `json:"browserSide"` // 0 question, 1 answer
+	ShowHints   bool `json:"showHints"`
 }
 
 func defaultPrefs() Prefs {
@@ -50,6 +61,9 @@ func defaultPrefs() Prefs {
 		ThemeMode:     "system",
 		AudioSpeed:    1,
 		PreservePitch: true,
+		AutoPlay:      true,
+		KanaSpeech:    true,
+		GameSounds:    true,
 		BrowserSide:   1,
 		ShowHints:     true,
 	}
@@ -60,6 +74,7 @@ type App struct {
 	Win *mygo.Window
 	db  *store.DB
 	srv *media.Server
+	sfx *media.Player
 	rnd *render.Renderer
 
 	cfg  sched.Config
@@ -67,13 +82,18 @@ type App struct {
 
 	// ai is the model layer: settings, keys, and the panel under a card.
 	// It is nil only in a window built before its data exists.
-	ai *aiState
+	ai   *aiState
+	game *game.Engine
 
 	route    Route
 	deckPath string
 	decks    []*store.Deck
 	counts   map[string]store.Counts
 	tags     map[string]int
+	// compact is true while the window is narrow enough for the phone
+	// layout: no sidebar, a bottom bar, and screens that use the full width.
+	compact  bool
+	deckOpen bool
 
 	sess   Session
 	browse Browse
@@ -87,8 +107,11 @@ type App struct {
 	cardPage *mygo.Page
 	svc      ui.Services
 
-	busy          bool
-	message       string // a short line under the title, for results and errors
+	busy    bool
+	message string // a short line under the title, for results and errors
+	// audioSig is the card and side whose sound has been played, so that a
+	// redraw does not start the same sound twice.
+	audioSig      string
 	collapsedRaw  string // deck paths the user folded, joined by NUL
 	menuDeck      string
 	menuOpen      bool
@@ -107,6 +130,11 @@ type App struct {
 // New wires the app to its data and returns it.
 func New(ctx context.Context, db *store.DB, dataDir string) *App {
 	srv := media.NewServer(filepath.Join(dataDir, "media"))
+	srv.TTS = tts.New(filepath.Join(dataDir, "tts"), tts.NewFallback(
+		tts.NewEdge(),
+		tts.NewBaidu(),
+		tts.NewGoogle(),
+	))
 	rnd := render.New()
 	srv.HighlightCSS = rnd.HighlightCSS
 
@@ -120,10 +148,16 @@ func New(ctx context.Context, db *store.DB, dataDir string) *App {
 		tags:   map[string]int{},
 		ctx:    ctx,
 	}
+	writeQuestSFX(filepath.Join(dataDir, "sfx"))
+	a.sfx = media.NewPlayer(filepath.Join(dataDir, "sfx"))
+	a.sfx.Volume = 0.55
 	a.ai = newAIState(ctx, db, dataDir)
+	a.game = game.Load(dataDir)
 	a.loadPrefs()
+	srv.SpeechEnabled = func() bool { return a.pref.KanaSpeech }
 	srv.Player.SetSpeed(a.pref.AudioSpeed)
 	srv.Player.SetPreservesPitch(a.pref.PreservePitch)
+	srv.Player.SetLoop(a.pref.LoopAudio)
 	srv.OnKey = func(key string) {
 		if win := a.Win; win != nil {
 			win.Update(func() { a.handleKey(key) })
@@ -147,6 +181,9 @@ func (a *App) Server() *media.Server { return a.srv }
 // the screen to show.
 func (a *App) Start() error {
 	if err := a.db.Seed(a.ctx, a.srv.Dir); err != nil {
+		return err
+	}
+	if err := a.db.SeedLibrary(a.ctx, a.srv.Dir); err != nil {
 		return err
 	}
 	if err := a.refresh(a.ctx); err != nil {
@@ -235,6 +272,7 @@ func (a *App) savePrefs() {
 	a.cfg.Retention = a.pref.Retention
 	a.srv.Player.SetSpeed(a.pref.AudioSpeed)
 	a.srv.Player.SetPreservesPitch(a.pref.PreservePitch)
+	a.srv.Player.SetLoop(a.pref.LoopAudio)
 	a.applyThemeSource()
 	a.pushCard(false)
 }
@@ -348,8 +386,8 @@ func (a *App) openWindow() error {
 		Title:     "Cadence",
 		Width:     1240,
 		Height:    830,
-		MinWidth:  940,
-		MinHeight: 620,
+		MinWidth:  360,
+		MinHeight: 520,
 		StateKey:  "main",
 		Content:   ui.View(a.view),
 	})
@@ -397,12 +435,18 @@ func (a *App) view(c *ui.Context) {
 	t := a.themeFor()
 	c.SetTheme(t)
 	a.svc = c.Services()
+	width, _ := c.Size()
+	a.compact = width < compactWidth
 
-	// Dragging the divider between the sidebar and the screen.
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		a.sidebar(c, t)
-		a.content(c, t)
-	})
+	if a.compact {
+		a.compactFrame(c, t)
+	} else {
+		// Dragging the divider between the sidebar and the screen.
+		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+			a.sidebar(c, t)
+			a.content(c, t)
+		})
+	}
 	a.windowKeys(c)
 
 	// The card page carries the palette; a change of appearance repaints it.
@@ -420,13 +464,18 @@ func (a *App) view(c *ui.Context) {
 	a.draftEditView(c, t)
 	a.deckDialogView(c, t)
 	a.deckDeleteView(c, t)
+	if a.compact {
+		a.deckSheetView(c, t)
+	}
 }
 
 func (a *App) content(c *ui.Context, t *ui.Theme) {
-	ui.Column(c).Grow(1).FillHeight().Background(t.Background).Children(func() {
+	ui.Column(c).Grow(1).Basis(0).FillHeight().Background(t.Background).Children(func() {
 		switch a.route {
 		case RouteStudy:
 			a.reviewView(c, t)
+		case RouteQuest:
+			a.questView(c, t)
 		case RouteBrowse:
 			a.browserView(c, t)
 		case RouteGenerate:

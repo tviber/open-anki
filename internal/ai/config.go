@@ -108,9 +108,26 @@ type Prompt struct {
 	Deck string
 }
 
-// PromptFor builds the context of one deck.
+// PromptFor builds the context of one deck. A note written on a parent deck
+// applies to everything below it, so a note on 日语入门 reaches its subdecks
+// too; the closest note wins.
 func (c Config) PromptFor(deck string) Prompt {
-	return Prompt{Study: c.Study, Deck: c.Decks[deck]}
+	p := Prompt{Study: c.Study}
+	for path := deck; path != ""; path = parentDeck(path) {
+		if note := strings.TrimSpace(c.Decks[path]); note != "" {
+			p.Deck = note
+			break
+		}
+	}
+	return p
+}
+
+// parentDeck is the deck path one level up, or "" at the root.
+func parentDeck(path string) string {
+	if i := strings.LastIndex(path, "::"); i >= 0 {
+		return path[:i]
+	}
+	return ""
 }
 
 // Normalize repairs a config read from disk: drop entries that cannot work,

@@ -17,10 +17,16 @@ import (
 func (a *App) reviewView(c *ui.Context, t *ui.Theme) {
 	deck := a.deckByPath(a.deckPath)
 
+	top, side, bottom := float32(16), float32(26), float32(18)
+	gap := float32(10)
+	if a.compact {
+		top, side, bottom, gap = 8, mobileGutter, 10, mobileSectionGap
+	}
+
 	ui.Column(c).Fill().Children(func() {
 		a.reviewHeader(c, t, deck)
 		ui.Column(c).Grow(1).FillWidth().AlignItems(ui.Center).
-			Padding(16, 26, 18, 26).Gap(10).Children(func() {
+			Padding(top, side, bottom, side).Gap(gap).Children(func() {
 			a.reviewBody(c, t)
 			a.reviewAIBar(c, t)
 			a.reviewFooter(c, t)
@@ -40,6 +46,11 @@ func (a *App) reviewHeader(c *ui.Context, t *ui.Theme, deck *store.Deck) {
 		} else {
 			crumb = ""
 		}
+	}
+
+	if a.compact {
+		a.reviewHeaderCompact(c, t, title)
+		return
 	}
 
 	ui.Column(c).Padding(16, 26, 10, 26).Gap(2).Children(func() {
@@ -78,13 +89,82 @@ func (a *App) reviewCounts(c *ui.Context, t *ui.Theme) {
 		return
 	}
 	ui.Textf(c, "%d / %d", a.sess.Index, len(a.sess.Cards)).FontSize(11).TextColor(t.TextMuted)
+	if a.game != nil {
+		ui.Textf(c, "Lv.%d", a.game.Level().Level).FontSize(11).Bold().TextColor(t.Accent)
+		if n := a.game.ClaimableCount(); n > 0 {
+			ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+				icon(c, iconTrophy).Size(11, 11).TextColor(t.Warning)
+				ui.Textf(c, "%d", n).FontSize(10).Bold().TextColor(t.Warning)
+			})
+		}
+		if a.game.Profile.Combo > 0 {
+			if a.game.InFever() {
+				ui.Textf(c, "FEVER %dx", a.game.Profile.Combo).FontSize(11).Bold().TextColor(t.Warning)
+			} else {
+				ui.Textf(c, "连击 %dx", a.game.Profile.Combo).FontSize(11).TextColor(t.Accent)
+			}
+		}
+	}
 	if a.sess.Again > 0 {
 		ui.Textf(c, "%d 需重来", a.sess.Again).FontSize(11).TextColor(t.Danger)
 	}
 }
 
+// studyQuestStrip keeps the next real unlock in view while studying, not only
+// on the Quest screen. It stays one line: the card remains the focus.
+func (a *App) studyQuestStrip(c *ui.Context, t *ui.Theme) {
+	if a.game == nil {
+		return
+	}
+	lv := a.game.Level()
+	row := ui.Row(c).Height(30).FillWidth().Gap(8).Padding(0, 10).Radius(8).
+		Border(1, t.Accent.Alpha(0.11)).Background(t.Accent.Alpha(0.04)).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	if row.Hovered() {
+		row.Background(t.Accent.Alpha(0.075)).Border(1, t.Accent.Alpha(0.20))
+	}
+	row.Children(func() {
+		ui.Textf(c, "Lv.%d %s", lv.Level, questLevelTitle(lv.Level)).FontSize(10).Bold().
+			TextColor(t.Accent)
+		ui.Box(c).Grow(1).Height(4).Radius(2).Background(t.Text.Alpha(0.07)).Children(func() {
+			if lv.Percent > 0 {
+				ui.Box(c).Height(4).WidthPercent(lv.Percent).Radius(2).Background(t.Warning)
+			}
+		})
+		ui.Textf(c, "还差 %d XP", lv.XPToNext).FontSize(9.5).TextColor(t.TextMuted)
+		if next := a.game.UpcomingLevelRewards(1); len(next) > 0 {
+			icon(c, iconArrow).Size(9, 9).TextColor(t.TextMuted)
+			ui.Textf(c, "Lv.%d %s", next[0].Level, next[0].Name).FontSize(9.5).Bold().
+				TextColor(t.Accent).NoWrap().MaxLines(1)
+		}
+		if n := a.game.ClaimableCount(); n > 0 {
+			ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+				icon(c, iconTrophy).Size(10, 10).TextColor(t.Warning)
+				ui.Textf(c, "%d 待领取", n).FontSize(9.5).Bold().TextColor(t.Warning)
+			})
+		}
+	})
+	if row.Clicked() {
+		a.setRoute(RouteQuest)
+	}
+}
+
 func (a *App) reviewMenu(c *ui.Context, t *ui.Theme) {
-	ui.MenuButton(c, "⋯", func(m *ui.Menu) {
+	iconSize := float32(16)
+	var more ui.Element
+	if a.compact {
+		iconSize = 18
+		more = mobileIconButton(c, t, "更多操作")
+	} else {
+		more = ui.ButtonBase(c).Label("更多操作").Width(34).Height(34).Radius(8)
+		if more.Hovered() {
+			more.Background(t.Text.Alpha(0.06))
+		}
+	}
+	more.Children(func() {
+		icon(c, iconMore).Size(iconSize, iconSize).TextColor(t.TextMuted)
+	})
+	more.PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item("回到今日").Chosen() {
 			a.openDeck(a.deckPath)
 		}
@@ -105,7 +185,7 @@ func (a *App) reviewMenu(c *ui.Context, t *ui.Theme) {
 			a.setRoute(RouteBrowse)
 			a.search()
 		}
-	}).FontSize(12)
+	})
 }
 
 func (a *App) reviewBody(c *ui.Context, t *ui.Theme) {
@@ -123,7 +203,14 @@ func (a *App) reviewBody(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *App) reviewFooter(c *ui.Context, t *ui.Theme) {
+	if a.compact {
+		a.reviewFooterCompact(c, t)
+		return
+	}
 	ui.Column(c).FillWidth().MaxWidth(900).Gap(8).Children(func() {
+		if !a.sess.done() && len(a.sess.Cards) > 0 {
+			a.studyQuestStrip(c, t)
+		}
 		if a.sess.done() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.PrimaryButton(c, "再来一轮").Grow(1).Height(44).FontSize(13.5).
@@ -162,17 +249,24 @@ func (a *App) reviewFooter(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *App) ratingButton(c *ui.Context, t *ui.Theme, label string, r fsrs.Rating, wait time.Duration, color ui.Color, key string) {
-	box := ui.Box(c).Grow(1).Height(54).Radius(10).
+	height, radius, gap := float32(54), float32(10), float32(6)
+	if a.compact {
+		height, radius, gap = 56, mobileRadius, 0
+	}
+	box := ui.Box(c).Grow(1).Height(height).Radius(radius).
 		Border(1, color.Alpha(0.26)).Background(color.Alpha(0.07)).
-		TabStop(false).Cursor(ui.CursorPointer)
+		TabStop(false).Cursor(ui.CursorPointer).
+		Role(ui.RoleButton).Label(label + " " + sched.FormatInterval(wait))
 	if box.Hovered() {
 		box.Background(color.Alpha(0.14)).Border(1, color.Alpha(0.40))
 	}
 	box.Children(func() {
 		ui.Column(c).Fill().Center().Gap(1).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(gap).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, label).FontSize(12.5).Bold().TextColor(color)
-				ui.Text(c, key).FontSize(9).TextColor(color.Alpha(0.5))
+				if !a.compact {
+					ui.Text(c, key).FontSize(9).TextColor(color.Alpha(0.5))
+				}
 			})
 			ui.Text(c, sched.FormatInterval(wait)).FontSize(10.5).TextColor(t.TextMuted)
 		})
@@ -183,6 +277,10 @@ func (a *App) ratingButton(c *ui.Context, t *ui.Theme, label string, r fsrs.Rati
 }
 
 func (a *App) hintRow(c *ui.Context, t *ui.Theme) {
+	if a.compact {
+		a.messageText(c, t)
+		return
+	}
 	ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
 		hint := func(keys, what string) {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -198,6 +296,10 @@ func (a *App) hintRow(c *ui.Context, t *ui.Theme) {
 			hint("空格", "显示答案")
 		}
 		hint("E", "编辑")
+		if a.cardHasAudio() {
+			hint("R", "重播")
+			hint("L", "循环")
+		}
 		ui.Spacer(c)
 		a.messageText(c, t)
 	})
@@ -205,6 +307,10 @@ func (a *App) hintRow(c *ui.Context, t *ui.Theme) {
 
 func (a *App) messageText(c *ui.Context, t *ui.Theme) {
 	if a.message == "" {
+		return
+	}
+	if a.compact {
+		ui.Text(c, a.message).FontSize(10.5).TextColor(t.TextMuted).MaxLines(2)
 		return
 	}
 	ui.Text(c, a.message).FontSize(10.5).TextColor(t.TextMuted).NoWrap().MaxLines(1)

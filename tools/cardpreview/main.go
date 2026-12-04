@@ -37,6 +37,8 @@ func main() {
 		{"挖空 · 答案", render.Note{Model: render.Cloze, Text: "地球是太阳系由内往外的第 {{c1::三}} 颗行星，也是目前唯一已知存在 {{c2::生命}} 的天体。", Ordinal: 2}, render.Answer},
 		{"挖空 · 提示", render.Note{Model: render.Cloze, Text: "Go 的并发模型里，{{c1::goroutine}} 是极轻量的执行单元；它们通过 {{c2::channel::通信的管道}} 传递数据。", Ordinal: 2}, render.Question},
 		{"表格与列表", render.Note{Model: render.Basic, Front: "复习时的键盘操作？", Back: "| 按键 | 动作 |\n| --- | --- |\n| `空格` | 翻面 |\n| `1`-`4` | 评分 |\n\n- 顺序：学习 → 到期 → 新卡\n- 评分会决定下次间隔"}, render.Answer},
+		{"日语 · 注音与音调", render.Note{Model: render.Basic, Front: "学校[がっこう|0] に行きます。\n\n- 平板：がっこう[0]、ともだち[0]\n- 頭高：はし[1]、ほん[1]\n- 中高：たべる[2]、おおきい[3]\n- 尾高：やま[2]、おとこ[3]"}, render.Question},
+		{"日语 · 词汇卡", render.Note{Model: render.Basic, Front: "食[た]べる 是什么意思？\n\n[sound:pitch-c5.wav]", Back: "**吃**。一段动词，音调 2：たべる[2]。\n\n> 昨日[きのう]、ラーメン[1]を食[た]べました。"}, render.Answer},
 	}
 
 	pick := map[int]bool{}
