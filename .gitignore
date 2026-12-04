@@ -1,0 +1,20 @@
+# MyGo
+/build/
+/.mygo/
+mygo_windows_*.syso
+
+# Build output
+/cadence
+/cadence.exe
+*.test
+
+# Snapshot tests write here
+/internal/app/testdata/
+
+# Local scratch
+/cards-*.html
+/shot*.png
+/scratch/
+
+# WorkBuddy local notes
+/.workbuddy/

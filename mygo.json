@@ -1,0 +1,16 @@
+{
+  "name": "Cadence",
+  "slug": "cadence",
+  "identifier": "com.cadence.flashcards",
+  "version": "1.0.0",
+  "copyright": "© 2026 Cadence",
+  "publisher": "Cadence",
+  "license": "MIT",
+  "out": "build",
+  "linux": {
+    "comment": "A modern flashcard app: FSRS scheduling, native UI, cards in a web view",
+    "categories": ["Education", "Utility"],
+    "webview": true,
+    "command": ["cadence"]
+  }
+}
