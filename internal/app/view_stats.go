@@ -69,6 +69,7 @@ func (a *App) statsView(c *ui.Context, t *ui.Theme) {
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(0, 26, 28, 26).Gap(14).Children(func() {
 				a.statTiles(c, t)
+				a.ratingMixCard(c, t)
 				a.heatmapCard(c, t)
 				ui.Row(c).Gap(14).AlignItems(ui.Stretch).Children(func() {
 					a.forecastCard(c, t)
@@ -77,6 +78,84 @@ func (a *App) statsView(c *ui.Context, t *ui.Theme) {
 				a.deckBreakdown(c, t)
 			})
 		})
+	})
+}
+
+type ratingShare struct {
+	Count   int
+	Percent float64
+}
+
+var ratingLabels = [4]string{"Again", "Hard", "Good", "Easy"}
+
+func ratingMix(today store.Today) [4]ratingShare {
+	counts := [4]int{today.Again, today.Hard, today.Good, today.Easy}
+	var out [4]ratingShare
+	for i, count := range counts {
+		out[i].Count = count
+		if today.Reviews > 0 {
+			out[i].Percent = float64(count) / float64(today.Reviews)
+		}
+	}
+	return out
+}
+
+func ratingMixColor(t *ui.Theme, i int) ui.Color {
+	switch i {
+	case 0:
+		return t.Danger
+	case 1:
+		return t.Warning
+	case 2:
+		return t.Accent
+	default:
+		return t.Success
+	}
+}
+
+func (a *App) ratingMixCard(c *ui.Context, t *ui.Theme) {
+	today := a.stats.Today
+	shares := ratingMix(today)
+	a.card(c, t, "评分分布", "今天的评分构成与每张耗时", func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Stretch).Children(func() {
+			for i, share := range shares {
+				color := ratingMixColor(t, i)
+				ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(7, 7).Radius(4).Background(color)
+						ui.Text(c, ratingLabels[i]).FontSize(10.5).TextColor(t.TextMuted).
+							NoWrap().MaxLines(1)
+					})
+					ui.Textf(c, "%.0f%%", share.Percent*100).FontSize(17).Bold().
+						TextColor(color).NoWrap()
+					ui.Textf(c, "%d 张", share.Count).FontSize(9.5).TextColor(t.TextMuted).
+						NoWrap()
+				})
+			}
+		})
+
+		ui.Row(c).FillWidth().Height(9).Radius(5).
+			Background(t.Text.Alpha(0.06)).Children(func() {
+			for i, share := range shares {
+				if share.Percent <= 0 {
+					continue
+				}
+				ui.Box(c).Height(9).WidthPercent(float32(share.Percent * 100)).
+					Background(ratingMixColor(t, i))
+			}
+		})
+
+		average := "平均 — 秒/张"
+		if today.Reviews > 0 {
+			average = fmt.Sprintf("平均 %.1f 秒/张", today.AvgTimeMs/1000)
+		}
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, average).FontSize(10.5).TextColor(t.TextMuted)
+			ui.Spacer(c)
+			ui.Textf(c, "%d 次评分", today.Reviews).FontSize(10).TextColor(t.TextMuted)
+		})
+		ui.Text(c, "Again 是重要的记忆信号，不代表退步；它提示这些卡片值得下一轮优先加固。").
+			FontSize(10).TextColor(t.TextMuted).MaxLines(2)
 	})
 }
 

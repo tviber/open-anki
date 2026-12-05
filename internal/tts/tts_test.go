@@ -2,6 +2,7 @@ package tts
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -115,6 +116,25 @@ func TestAudioRejectsAConfiguredFailureAndKeepsNoCache(t *testing.T) {
 		t.Fatal("failure was not reported")
 	} else if _, statErr := os.Stat(filepath.Join(dir, key+".mp3")); !os.IsNotExist(statErr) {
 		t.Fatalf("failed audio was cached: %v", statErr)
+	}
+}
+
+func TestShippedAudioPlaysWithoutNetwork(t *testing.T) {
+	service := New(t.TempDir(), NewFallback(NewEdge(), NewBaidu(), NewGoogle()))
+	key := service.cacheKey("こんにちは")
+	if _, err := fs.Stat(seedFS, "seed/"+key+".mp3"); err != nil {
+		t.Fatalf("shipped audio for こんにちは is missing; run go run ./tools/ttsgen: %v", err)
+	}
+
+	data, gotKey, err := service.Audio(context.Background(), "こんにちは")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotKey != key || len(data) == 0 || !looksLikeMP3(data) {
+		t.Fatalf("shipped audio = %d bytes, key %q; want MP3 under key %q", len(data), gotKey, key)
+	}
+	if entries, err := os.ReadDir(service.dir); err == nil && len(entries) != 0 {
+		t.Fatalf("reading the shipped audio wrote %d files into the cache", len(entries))
 	}
 }
 

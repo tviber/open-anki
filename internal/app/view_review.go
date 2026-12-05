@@ -54,9 +54,10 @@ func (a *App) reviewHeader(c *ui.Context, t *ui.Theme, deck *store.Deck) {
 	}
 
 	ui.Column(c).Padding(16, 26, 10, 26).Gap(2).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Height(24).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Height(24).Children(func() {
 			ui.Text(c, crumb).FontSize(11).TextColor(t.TextMuted).NoWrap().MaxLines(1)
 			ui.Spacer(c)
+			a.reviewCounts(c, t)
 			if card, ok := a.sess.current(); ok {
 				if ui.Button(c, "编辑").FontSize(11).Height(24).Padding(0, 10).Clicked() {
 					a.openEditorNote(card.Note)
@@ -67,7 +68,6 @@ func (a *App) reviewHeader(c *ui.Context, t *ui.Theme, deck *store.Deck) {
 		ui.Row(c).AlignItems(ui.Center).Gap(10).Height(30).Children(func() {
 			ui.Text(c, title).FontSize(19).Bold().TextColor(t.Text).NoWrap().MaxLines(1)
 			ui.Spacer(c)
-			a.reviewCounts(c, t)
 		})
 	})
 
@@ -88,25 +88,29 @@ func (a *App) reviewCounts(c *ui.Context, t *ui.Theme) {
 	if len(a.sess.Cards) == 0 {
 		return
 	}
-	ui.Textf(c, "%d / %d", a.sess.Index, len(a.sess.Cards)).FontSize(11).TextColor(t.TextMuted)
+	ui.Textf(c, "%d / %d", a.sess.Index, len(a.sess.Cards)).FontSize(11).TextColor(t.TextMuted).NoWrap()
 	if a.game != nil {
-		ui.Textf(c, "Lv.%d", a.game.Level().Level).FontSize(11).Bold().TextColor(t.Accent)
+		ui.Textf(c, "Lv.%d", a.game.Level().Level).FontSize(11).Bold().TextColor(t.Accent).NoWrap()
 		if n := a.game.ClaimableCount(); n > 0 {
 			ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
 				icon(c, iconTrophy).Size(11, 11).TextColor(t.Warning)
 				ui.Textf(c, "%d", n).FontSize(10).Bold().TextColor(t.Warning)
 			})
 		}
-		if a.game.Profile.Combo > 0 {
-			if a.game.InFever() {
-				ui.Textf(c, "FEVER %dx", a.game.Profile.Combo).FontSize(11).Bold().TextColor(t.Warning)
-			} else {
-				ui.Textf(c, "连击 %dx", a.game.Profile.Combo).FontSize(11).TextColor(t.Accent)
-			}
+		wateringColor := t.Accent
+		if wateringFever(a.sess.Watering) {
+			wateringColor = t.Warning
+		}
+		ui.Textf(c, "浇灌 %d", a.sess.Watering).FontSize(11).Bold().
+			TextColor(wateringColor).NoWrap()
+		ui.Textf(c, "回忆 %d", a.game.Profile.Combo).FontSize(11).
+			TextColor(t.Accent).NoWrap()
+		if wateringFever(a.sess.Watering) {
+			ui.Text(c, "FEVER").FontSize(11).Bold().TextColor(t.Warning).NoWrap()
 		}
 	}
 	if a.sess.Again > 0 {
-		ui.Textf(c, "%d 需重来", a.sess.Again).FontSize(11).TextColor(t.Danger)
+		ui.Textf(c, "%d 需重来", a.sess.Again).FontSize(11).TextColor(t.Danger).NoWrap()
 	}
 }
 
@@ -174,6 +178,8 @@ func (a *App) reviewMenu(c *ui.Context, t *ui.Theme) {
 			a.sess.Undo = nil
 			a.sess.Answered = 0
 			a.sess.Again = 0
+			a.sess.LastRewardAt = time.Time{}
+			a.sess.BloomAt = time.Time{}
 			a.pushCard(false)
 		}
 		m.Separator()
@@ -211,6 +217,7 @@ func (a *App) reviewFooter(c *ui.Context, t *ui.Theme) {
 		if !a.sess.done() && len(a.sess.Cards) > 0 {
 			a.studyQuestStrip(c, t)
 		}
+		a.reviewBloomStrip(c, t)
 		if a.sess.done() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.PrimaryButton(c, "再来一轮").Grow(1).Height(44).FontSize(13.5).

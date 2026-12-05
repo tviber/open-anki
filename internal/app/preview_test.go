@@ -124,20 +124,25 @@ func TestPreview(t *testing.T) {
 		{"quest", func() {
 			a.route = RouteQuest
 			if a.game != nil {
-				a.game.Profile.XP = 285
+				a.game.Profile.XP = 2700
 				a.game.Profile.Coins = 240
 				a.game.Profile.Combo = 7
 				a.game.Profile.BestCombo = 12
+				a.game.Profile.TotalAnswered = 128
+				a.game.Profile.TotalCorrect = 112
 				a.game.Profile.DailyReviewed = 18
 				a.game.Profile.DailyCorrect = 15
 				a.game.Profile.DailyMaxCombo = 7
-				a.game.Profile.StreakDays = 6
+				a.game.Profile.DailyMaxWatering = 5
+				a.game.Profile.BestWatering = 8
+				a.game.Profile.StreakDays = 9
 				a.game.Profile.BestStreak = 9
 				a.game.Profile.Shields = 2
 				a.game.Profile.Achievements = map[string]bool{
 					"first_steps": true,
 					"combo_10":    true,
 					"streak_7":    true,
+					"century":     true,
 				}
 				a.game.Profile.ClaimedQuests = map[string]bool{"daily_review": true}
 			}

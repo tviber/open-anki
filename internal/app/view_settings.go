@@ -138,7 +138,7 @@ func (a *App) audioSettings(c *ui.Context, t *ui.Theme) {
 
 		sounds := a.pref.GameSounds
 		a.settingRow(c, t, false, "Quest 音效",
-			"连击、升级、成就和护盾的轻量合成提示音。", func() {
+			"开花、收获、连击、升级、成就和护盾的轻量合成提示音。", func() {
 				if ui.Switch(c, &sounds).Label("Quest 音效").Changed() {
 					a.pref.GameSounds = sounds
 					a.savePrefsQuiet()

@@ -9,12 +9,16 @@ import (
 
 // Today is the day's study so far.
 type Today struct {
-	Reviews  int
-	Again    int
-	New      int
-	TimeMs   int64
-	Accuracy float64
-	Streak   int
+	Reviews   int
+	Again     int
+	Hard      int
+	Good      int
+	Easy      int
+	New       int
+	TimeMs    int64
+	AvgTimeMs float64
+	Accuracy  float64
+	Streak    int
 }
 
 // DayCount is one day of the heat map or of the forecast.
@@ -52,6 +56,9 @@ func (db *DB) StudyToday(ctx context.Context, now time.Time) (Today, error) {
 	day := dayKey(now)
 	rows, err := db.query(ctx,
 		`SELECT COUNT(*), SUM(CASE WHEN rating = 1 THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN rating = 2 THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN rating = 3 THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN rating = 4 THEN 1 ELSE 0 END),
 		        SUM(CASE WHEN state = 0 THEN 1 ELSE 0 END), SUM(duration)
 		 FROM reviews WHERE day = ?`, day)
 	if err != nil {
@@ -61,10 +68,14 @@ func (db *DB) StudyToday(ctx context.Context, now time.Time) (Today, error) {
 		r := rows.Values[0]
 		t.Reviews = int(toInt(r[0]))
 		t.Again = int(toInt(r[1]))
-		t.New = int(toInt(r[2]))
-		t.TimeMs = toInt(r[3])
+		t.Hard = int(toInt(r[2]))
+		t.Good = int(toInt(r[3]))
+		t.Easy = int(toInt(r[4]))
+		t.New = int(toInt(r[5]))
+		t.TimeMs = toInt(r[6])
 	}
 	if t.Reviews > 0 {
+		t.AvgTimeMs = float64(t.TimeMs) / float64(t.Reviews)
 		t.Accuracy = float64(t.Reviews-t.Again) / float64(t.Reviews)
 	}
 	t.Streak, err = db.Streak(ctx, now)

@@ -46,6 +46,7 @@ func TestServesTheCardPage(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"window.cadence", "data-theme", "--accent", `id="speak-pill"`, `fetch("speak"`,
+		"speakNow", `"pointerdown"`,
 		"@media (max-width: 520px)", "-webkit-mask", "min-height: 44px",
 	} {
 		if !strings.Contains(body, want) {

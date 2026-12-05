@@ -26,6 +26,7 @@ func (a *App) statsCompact(c *ui.Context, t *ui.Theme) {
 			ui.Column(c).Padding(0, mobileGutter, 24, mobileGutter).
 				Gap(mobileSectionGap).Children(func() {
 				a.statTilesCompact(c, t)
+				a.ratingMixCard(c, t)
 				a.heatmapCard(c, t)
 				a.forecastCard(c, t)
 				a.curveCard(c, t)

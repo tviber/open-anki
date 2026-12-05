@@ -7,8 +7,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"openanki/internal/fsrs"
+	"openanki/internal/game"
 	"openanki/internal/media"
 	"openanki/internal/render"
+	"openanki/internal/sched"
 	"openanki/internal/store"
 )
 
@@ -27,7 +29,18 @@ type Session struct {
 	// card forgotten twice today can be broken down even before it has
 	// lapsed as a review card.
 	Fails map[string]int
-	Undo  []undoEntry
+	// Seen and Watering count distinct cards completed in this run. Undo and
+	// restarting the queue keep them so a card cannot farm the same reward
+	// twice; only loading a new run starts them over.
+	Seen     map[string]bool
+	Watering int
+	// LastReward is the most recent graded card's outcome. BloomAt marks the
+	// newest flower's opening; the review footer uses both for short-lived
+	// feedback without storing another source of truth.
+	LastReward   game.AnswerOutcome
+	LastRewardAt time.Time
+	BloomAt      time.Time
+	Undo         []undoEntry
 }
 
 type undoEntry struct {
@@ -68,6 +81,7 @@ func (a *App) loadSession() {
 		Started:  time.Now(),
 		Shown:    time.Now(),
 		Fails:    map[string]int{},
+		Seen:     map[string]bool{},
 	}
 	a.pushCard(false)
 }
@@ -97,6 +111,7 @@ func (a *App) reloadSession() {
 				DeckPath: path, Cards: cards,
 				Started: time.Now(), Shown: time.Now(),
 				Fails: map[string]int{},
+				Seen:  map[string]bool{},
 			}
 			a.pushCard(false)
 		})
@@ -137,6 +152,7 @@ func (a *App) grade(r fsrs.Rating) {
 		spent = 0
 	}
 	index := a.sess.Index
+	answerCtx := sessionAnswerContext(&a.sess, card.Card, r, now)
 	a.busy = true
 	win := a.Win
 	go func() {
@@ -150,9 +166,27 @@ func (a *App) grade(r fsrs.Rating) {
 			a.sess.Undo = append(a.sess.Undo, undoEntry{Card: card, ReviewID: id, Index: index})
 			a.sess.Answered++
 			if a.game != nil {
-				out := a.game.RecordAnswer(r)
+				out := a.game.RecordAnswerWithContextAt(r, answerCtx, now)
+				a.sess.LastReward = out
+				shownAt := time.Now()
+				if out.Repeat {
+					a.sess.LastRewardAt = time.Time{}
+					a.sess.BloomAt = time.Time{}
+				} else {
+					a.sess.LastRewardAt = shownAt
+					if answerCtx.UniqueCard {
+						a.sess.BloomAt = shownAt
+					}
+				}
 				a.message = a.questOutcomeMessage(out)
 				a.playQuestSFX(out)
+			}
+			if answerCtx.UniqueCard {
+				if a.sess.Seen == nil {
+					a.sess.Seen = map[string]bool{}
+				}
+				a.sess.Seen[card.ID] = true
+				a.sess.Watering = answerCtx.Watering
 			}
 			if r == fsrs.Again {
 				a.sess.Again++
@@ -174,6 +208,25 @@ func (a *App) grade(r fsrs.Rating) {
 		})
 	}()
 }
+
+// sessionAnswerContext describes what reward rules apply to one answer. It
+// does not mutate the session; grade commits Seen/Watering only after the
+// database write succeeds.
+func sessionAnswerContext(s *Session, card sched.Card, r fsrs.Rating, now time.Time) game.AnswerContext {
+	unique := s.Seen == nil || !s.Seen[card.ID]
+	watering := s.Watering
+	if unique {
+		watering++
+	}
+	return game.AnswerContext{
+		UniqueCard: unique,
+		Due:        card.State == sched.Review && !card.Due.After(now),
+		Recovering: card.State == sched.Relearning && r != fsrs.Again,
+		Watering:   watering,
+	}
+}
+
+func wateringFever(watering int) bool { return watering >= game.FeverWateringThreshold }
 
 // undo restores the card answered last.
 func (a *App) undo() {
@@ -201,6 +254,8 @@ func (a *App) undo() {
 			if a.sess.Answered > 0 {
 				a.sess.Answered--
 			}
+			a.sess.LastRewardAt = time.Time{}
+			a.sess.BloomAt = time.Time{}
 			a.refreshCounts()
 			a.pushCard(false)
 		})

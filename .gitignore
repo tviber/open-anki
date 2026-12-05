@@ -3,10 +3,49 @@
 /.mygo/
 mygo_windows_*.syso
 
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Windows and editors
+Thumbs.db
+Desktop.ini
+.idea/
+*.swp
+*.swo
+
 # Build output
 /cadence
 /cadence.exe
+*.exe
 *.test
+*.out
+coverage.*
+*.log
+
+# Mobile app artifacts and signing material
+*.ipa
+*.app
+*.apk
+*.aab
+*.dSYM
+*.dSYM.zip
+*.xcarchive
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.mobileprovision
+*.p12
+*.cer
+
+# Local secrets
+.env
+.env.*
+!.env.example
 
 # Snapshot tests write here
 /internal/app/testdata/
@@ -22,3 +61,6 @@ mygo_windows_*.syso
 
 # Local, machine-specific agent notes (never commit)
 /AGENTS.local.md
+
+# WeChat DevTools writes a machine-specific project override
+/miniprogram/project.private.config.json

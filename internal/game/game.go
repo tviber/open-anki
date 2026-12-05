@@ -1,6 +1,7 @@
 // Package game implements Cadence Quest gamification for Open-Anki:
-// XP, levels, combo streaks, FEVER overdrive (2x XP at 5+ combo),
-// star coins, combo shields, daily quests, achievements, and JSON persistence.
+// XP, levels, recall combos, watering streaks, FEVER overdrive (2x rewards at
+// 5+ watering), star coins, combo shields, daily quests, achievements, and
+// JSON persistence.
 package game
 
 import (
@@ -18,6 +19,14 @@ const (
 	dateLayout = "2006-01-02"
 	// ShieldPrice is the number of coins one combo shield costs.
 	ShieldPrice = 30
+
+	answerBaseXP    = 10
+	answerBaseCoins = 4
+	// FeverWateringThreshold is the number of distinct cards in one round
+	// that turns on FEVER. It deliberately has nothing to do with ratings.
+	FeverWateringThreshold = 5
+	dueRecallBonusCoins    = 2
+	recoveryBonusCoins     = 3
 )
 
 // Profile holds persistent RPG progression stored in dataDir/game.json.
@@ -26,25 +35,28 @@ type Profile struct {
 	Coins         int `json:"coins"`
 	Combo         int `json:"combo"`
 	BestCombo     int `json:"bestCombo"`
+	BestWatering  int `json:"bestWatering,omitempty"`
 	TotalAnswered int `json:"totalAnswered"`
 	TotalCorrect  int `json:"totalCorrect"`
 	Shields       int `json:"shields"`
 	StreakFreezes int `json:"streakFreezes,omitempty"`
 
-	DailyDate       string          `json:"dailyDate"`
-	DailyReviewed   int             `json:"dailyReviewed"`
-	DailyCorrect    int             `json:"dailyCorrect"`
-	DailyMaxCombo   int             `json:"dailyMaxCombo"`
-	DailyXP         int             `json:"dailyXP"`
-	DailyCoins      int             `json:"dailyCoins"`
-	DailyFirstBonus bool            `json:"dailyFirstBonus,omitempty"`
-	WeeklyDate      string          `json:"weeklyDate,omitempty"`
-	WeeklyXP        int             `json:"weeklyXP,omitempty"`
-	LastStudyDate   string          `json:"lastStudyDate"`
-	StreakDays      int             `json:"streakDays"`
-	BestStreak      int             `json:"bestStreak"`
-	ClaimedQuests   map[string]bool `json:"claimedQuests,omitempty"`
-	Achievements    map[string]bool `json:"achievements,omitempty"`
+	DailyDate        string          `json:"dailyDate"`
+	DailyReviewed    int             `json:"dailyReviewed"`
+	DailyCorrect     int             `json:"dailyCorrect"`
+	DailyMaxCombo    int             `json:"dailyMaxCombo"`
+	DailyMaxWatering int             `json:"dailyMaxWatering,omitempty"`
+	DailyXP          int             `json:"dailyXP"`
+	DailyCoins       int             `json:"dailyCoins"`
+	DailyFirstBonus  bool            `json:"dailyFirstBonus,omitempty"`
+	DailyBloomStages map[string]bool `json:"dailyBloomStages,omitempty"`
+	WeeklyDate       string          `json:"weeklyDate,omitempty"`
+	WeeklyXP         int             `json:"weeklyXP,omitempty"`
+	LastStudyDate    string          `json:"lastStudyDate"`
+	StreakDays       int             `json:"streakDays"`
+	BestStreak       int             `json:"bestStreak"`
+	ClaimedQuests    map[string]bool `json:"claimedQuests,omitempty"`
+	Achievements     map[string]bool `json:"achievements,omitempty"`
 
 	ClaimedLevelRewards     map[string]bool `json:"claimedLevelRewards,omitempty"`
 	ClaimedMomentum         map[string]bool `json:"claimedMomentum,omitempty"`
@@ -85,12 +97,33 @@ type Achievement struct {
 	Unlocked bool
 }
 
+// AnswerContext describes the progression state for one graded card.
+// Watering is the number of unique cards completed in the current round,
+// including this card when UniqueCard is true.
+type AnswerContext struct {
+	UniqueCard bool
+	Due        bool
+	Recovering bool
+	Watering   int
+}
+
 // AnswerOutcome summarizes the rewards granted for one graded card.
 type AnswerOutcome struct {
 	XPGain              int
 	CoinGain            int
+	BaseXP              int
+	BaseCoins           int
 	Combo               int
+	Watering            int
 	Fever               bool
+	Repeat              bool
+	DueRecall           bool
+	Recovery            bool
+	DueBonusCoins       int
+	RecoveryBonusCoins  int
+	BloomMilestones     []BloomMilestone
+	BloomGainCoins      int
+	BloomGainFreezes    int
 	LevelUp             bool
 	NewLevel            int
 	NewTitle            string
@@ -134,8 +167,8 @@ var dailyQuestDefs = []questDef{
 	},
 	{
 		id: "daily_combo", title: "Fever pitch",
-		desc: "Reach a 5-card combo today", target: 5, reward: 60,
-		progress: func(p *Profile) int { return p.DailyMaxCombo },
+		desc: "Water 5 unique cards in one round", target: 5, reward: 60,
+		progress: func(p *Profile) int { return p.DailyMaxWatering },
 	},
 	{
 		id: "daily_correct", title: "Sharp recall",
@@ -202,6 +235,7 @@ func starterProfile() Profile {
 		ClaimedMomentum:         map[string]bool{},
 		ClaimedWeekly:           map[string]bool{},
 		ClaimedStreakMilestones: map[string]bool{},
+		DailyBloomStages:        map[string]bool{},
 	}
 }
 
@@ -224,6 +258,9 @@ func Load(dataDir string) *Engine {
 	if e.reconcileEarnedRewards() {
 		dirty = true
 	}
+	if _, granted := e.grantBloomThrough(e.Profile.DailyReviewed); granted {
+		dirty = true
+	}
 	if dirty {
 		_ = e.Save()
 	}
@@ -243,6 +280,9 @@ func (e *Engine) normalize() {
 	}
 	if p.BestCombo < p.Combo {
 		p.BestCombo = p.Combo
+	}
+	if p.BestWatering < 0 {
+		p.BestWatering = 0
 	}
 	if p.TotalAnswered < 0 {
 		p.TotalAnswered = 0
@@ -264,6 +304,12 @@ func (e *Engine) normalize() {
 	}
 	if p.DailyMaxCombo < 0 {
 		p.DailyMaxCombo = 0
+	}
+	if p.DailyMaxWatering < 0 {
+		p.DailyMaxWatering = 0
+	}
+	if p.BestWatering < p.DailyMaxWatering {
+		p.BestWatering = p.DailyMaxWatering
 	}
 	if p.DailyXP < 0 {
 		p.DailyXP = 0
@@ -298,6 +344,9 @@ func (e *Engine) normalize() {
 	if p.ClaimedStreakMilestones == nil {
 		p.ClaimedStreakMilestones = map[string]bool{}
 	}
+	if p.DailyBloomStages == nil {
+		p.DailyBloomStages = map[string]bool{}
+	}
 }
 
 func (e *Engine) rollDaily(now time.Time) bool {
@@ -309,9 +358,11 @@ func (e *Engine) rollDaily(now time.Time) bool {
 	e.Profile.DailyReviewed = 0
 	e.Profile.DailyCorrect = 0
 	e.Profile.DailyMaxCombo = 0
+	e.Profile.DailyMaxWatering = 0
 	e.Profile.DailyXP = 0
 	e.Profile.DailyCoins = 0
 	e.Profile.DailyFirstBonus = false
+	e.Profile.DailyBloomStages = map[string]bool{}
 	e.Profile.ClaimedQuests = map[string]bool{}
 	e.Profile.ClaimedMomentum = map[string]bool{}
 	return true
@@ -433,7 +484,9 @@ func (e *Engine) Level() LevelInfo {
 	}
 }
 
-// InFever reports whether the learner has reached 5+ consecutive recalls.
+// InFever is kept for callers that still use the legacy recall-combo state.
+// New reward logic must use AnswerOutcome.Fever, which is derived from
+// AnswerContext.Watering instead.
 func (e *Engine) InFever() bool {
 	return e.Profile.Combo >= 5
 }
@@ -557,45 +610,70 @@ func completedQuests(before map[string]int, p *Profile) []string {
 	return completed
 }
 
-// RecordAnswer applies FSRS rating rewards, FEVER multipliers, and shield protection.
+// RecordAnswer applies answer rewards using the compatibility defaults:
+// every card is unique, and watering follows the legacy combo progression.
 func (e *Engine) RecordAnswer(r fsrs.Rating) AnswerOutcome {
-	return e.RecordAnswerAt(r, time.Now())
+	return e.RecordAnswerWithContext(r, AnswerContext{
+		UniqueCard: true,
+		Watering:   e.Profile.Combo + 1,
+	})
 }
 
 // RecordAnswerAt is RecordAnswer at a given time, for tests.
 func (e *Engine) RecordAnswerAt(r fsrs.Rating, now time.Time) AnswerOutcome {
+	return e.RecordAnswerWithContextAt(r, AnswerContext{
+		UniqueCard: true,
+		Watering:   e.Profile.Combo + 1,
+	}, now)
+}
+
+// RecordAnswerWithContext applies the reward and progression rules for one
+// answer. Repeats of the same unique card in a round receive no rewards.
+func (e *Engine) RecordAnswerWithContext(r fsrs.Rating, ctx AnswerContext) AnswerOutcome {
+	return e.RecordAnswerWithContextAt(r, ctx, time.Now())
+}
+
+// RecordAnswerWithContextAt is RecordAnswerWithContext at a given time.
+func (e *Engine) RecordAnswerWithContextAt(r fsrs.Rating, ctx AnswerContext, now time.Time) AnswerOutcome {
 	if !r.Valid() {
 		r = fsrs.Again
 	}
 	e.rollDaily(now)
 	e.rollWeekly(now)
 	streak := e.touchStreak(now)
+	if ctx.Watering <= 0 {
+		ctx.Watering = e.Profile.Combo + 1
+	}
 	beforeQuests := e.questProgressBefore()
 	oldLv := e.Level().Level
-	e.Profile.TotalAnswered++
-	e.Profile.DailyReviewed++
 
 	out := AnswerOutcome{
+		Watering:        ctx.Watering,
+		Fever:           ctx.Watering >= FeverWateringThreshold,
 		FreezeUsed:      streak.FreezeUsed,
 		StreakProtected: streak.Protected,
 		StreakReset:     streak.Reset,
 	}
+
+	if ctx.UniqueCard {
+		e.Profile.TotalAnswered++
+		e.Profile.DailyReviewed++
+		if ctx.Watering > e.Profile.DailyMaxWatering {
+			e.Profile.DailyMaxWatering = ctx.Watering
+		}
+		if ctx.Watering > e.Profile.BestWatering {
+			e.Profile.BestWatering = ctx.Watering
+		}
+	}
+
 	if r == fsrs.Again {
 		if e.Profile.Shields > 0 && e.Profile.Combo > 0 {
 			e.Profile.Shields--
 			out.ShieldUsed = true
-			out.XPGain = 5
-			out.CoinGain = 2
-			out.Combo = e.Profile.Combo
-			out.Fever = e.InFever()
-			out.Banner = fmt.Sprintf("Shield saved the %dx combo! +%d XP", out.Combo, out.XPGain)
 		} else {
 			e.Profile.Combo = 0
-			out.XPGain = 4
-			out.CoinGain = 1
-			out.Banner = "Combo broken. +4 XP"
 		}
-	} else {
+	} else if ctx.UniqueCard {
 		e.Profile.TotalCorrect++
 		e.Profile.DailyCorrect++
 		e.Profile.Combo++
@@ -605,70 +683,105 @@ func (e *Engine) RecordAnswerAt(r fsrs.Rating, now time.Time) AnswerOutcome {
 		if e.Profile.Combo > e.Profile.DailyMaxCombo {
 			e.Profile.DailyMaxCombo = e.Profile.Combo
 		}
-		baseXP := 10
-		if r == fsrs.Easy {
-			baseXP = 14
-		}
-		out.Fever = e.InFever()
+	}
+	out.Combo = e.Profile.Combo
+
+	if !ctx.UniqueCard {
+		out.Repeat = true
+		out.Banner = fmt.Sprintf("本轮已记录 · 浇灌 %d · 回忆连击 %dx · 不重复计 XP",
+			out.Watering, out.Combo)
+	} else {
+		out.BaseXP = answerBaseXP
+		out.BaseCoins = answerBaseCoins
+		out.XPGain = answerBaseXP
+		out.CoinGain = answerBaseCoins
 		if out.Fever {
-			out.XPGain = baseXP * 2
-			out.CoinGain = 8
-		} else {
-			out.XPGain = baseXP
-			out.CoinGain = 4
+			out.XPGain *= 2
+			out.CoinGain *= 2
 		}
-		out.Combo = e.Profile.Combo
-		if out.Fever {
-			out.Banner = fmt.Sprintf("FEVER %dx +%d XP +%d coins", out.Combo, out.XPGain, out.CoinGain)
-		} else {
-			out.Banner = fmt.Sprintf("Combo %dx +%d XP +%d coins", out.Combo, out.XPGain, out.CoinGain)
+
+		if r != fsrs.Again {
+			if ctx.Due {
+				out.DueRecall = true
+				out.DueBonusCoins = dueRecallBonusCoins
+				out.CoinGain += dueRecallBonusCoins
+			}
+			if ctx.Recovering {
+				out.Recovery = true
+				out.RecoveryBonusCoins = recoveryBonusCoins
+				out.CoinGain += recoveryBonusCoins
+			}
 		}
-	}
 
-	if !e.Profile.DailyFirstBonus {
-		e.Profile.DailyFirstBonus = true
-		out.DailyBonusXP = dailyFirstBonusXP
-		out.XPGain += dailyFirstBonusXP
-		out.CoinGain += dailyFirstBonusCoins
-	}
+		switch {
+		case r == fsrs.Again && out.ShieldUsed:
+			out.Banner = fmt.Sprintf("护盾保住回忆连击 %dx · +%d XP +%d 星币",
+				out.Combo, out.XPGain, out.CoinGain)
+		case r == fsrs.Again:
+			out.Banner = fmt.Sprintf("Again · 浇灌 %d · 回忆连击归零 · +%d XP +%d 星币",
+				out.Watering, out.XPGain, out.CoinGain)
+		case out.Fever:
+			out.Banner = fmt.Sprintf("FEVER · 花园连浇 %d · +%d XP +%d 星币",
+				out.Watering, out.XPGain, out.CoinGain)
+		default:
+			out.Banner = fmt.Sprintf("浇灌 %d · 回忆连击 %dx · +%d XP +%d 星币",
+				out.Watering, out.Combo, out.XPGain, out.CoinGain)
+		}
 
-	e.Profile.XP += out.XPGain
-	e.Profile.DailyXP += out.XPGain
-	e.Profile.WeeklyXP += out.XPGain
-	e.Profile.Coins += out.CoinGain
-	e.Profile.DailyCoins += out.CoinGain
-	out.StreakDays = e.Profile.StreakDays
+		if !e.Profile.DailyFirstBonus {
+			e.Profile.DailyFirstBonus = true
+			out.DailyBonusXP = dailyFirstBonusXP
+			out.XPGain += dailyFirstBonusXP
+			out.CoinGain += dailyFirstBonusCoins
+		}
 
-	out.StreakMilestones, _ = e.grantStreakMilestonesThrough(e.Profile.BestStreak, true)
-	for _, milestone := range out.StreakMilestones {
-		out.CoinGain += milestone.Coins
-		out.ShieldGain += milestone.Shields
-		out.FreezeGain += milestone.Freezes
-	}
+		e.Profile.XP += out.XPGain
+		e.Profile.DailyXP += out.XPGain
+		e.Profile.WeeklyXP += out.XPGain
+		e.Profile.Coins += out.CoinGain
+		e.Profile.DailyCoins += out.CoinGain
 
-	lv := e.Level()
-	out.LevelRewards, _ = e.grantLevelRewardsThrough(lv.Level, true)
-	for _, reward := range out.LevelRewards {
-		out.CoinGain += reward.Coins
-		out.ShieldGain += reward.Shields
-		out.FreezeGain += reward.Freezes
-		out.LevelRewardCoins += reward.Coins
-		out.LevelRewardShields += reward.Shields
-		out.LevelRewardFreezes += reward.Freezes
-	}
+		if bloom, granted := e.grantBloomThrough(e.Profile.DailyReviewed); granted {
+			out.BloomMilestones = bloom
+			for _, milestone := range bloom {
+				out.BloomGainCoins += milestone.Coins
+				out.BloomGainFreezes += milestone.Freezes
+				out.FreezeGain += milestone.Freezes
+			}
+		}
 
-	out.QuestCompleted = completedQuests(beforeQuests, &e.Profile)
-	out.AchievementUnlocked = e.checkAchievements()
-	for _, id := range out.AchievementUnlocked {
-		for _, d := range achievementDefs {
-			if d.id == id {
-				out.CoinGain += d.reward
-				break
+		out.StreakMilestones, _ = e.grantStreakMilestonesThrough(e.Profile.BestStreak, true)
+		for _, milestone := range out.StreakMilestones {
+			out.CoinGain += milestone.Coins
+			out.ShieldGain += milestone.Shields
+			out.FreezeGain += milestone.Freezes
+		}
+
+		lv := e.Level()
+		out.LevelRewards, _ = e.grantLevelRewardsThrough(lv.Level, true)
+		for _, reward := range out.LevelRewards {
+			out.CoinGain += reward.Coins
+			out.ShieldGain += reward.Shields
+			out.FreezeGain += reward.Freezes
+			out.LevelRewardCoins += reward.Coins
+			out.LevelRewardShields += reward.Shields
+			out.LevelRewardFreezes += reward.Freezes
+		}
+
+		out.QuestCompleted = completedQuests(beforeQuests, &e.Profile)
+		out.AchievementUnlocked = e.checkAchievements()
+		for _, id := range out.AchievementUnlocked {
+			for _, d := range achievementDefs {
+				if d.id == id {
+					out.CoinGain += d.reward
+					break
+				}
 			}
 		}
 	}
 
-	lv = e.Level()
+	out.StreakDays = e.Profile.StreakDays
+	lv := e.Level()
 	out.XPToNextLevel = lv.XPToNext
 	out.NextLevel = lv.Level + 1
 	if upcoming := e.UpcomingLevelRewards(1); len(upcoming) > 0 {
@@ -680,7 +793,16 @@ func (e *Engine) RecordAnswerAt(r fsrs.Rating, now time.Time) AnswerOutcome {
 		out.LevelUp = true
 		out.NewLevel = lv.Level
 		out.NewTitle = lv.Title
-		out.Banner = fmt.Sprintf("LEVEL UP! Lv.%d %s +%d XP", lv.Level, lv.Title, out.XPGain)
+		out.Banner = fmt.Sprintf("升级！Lv.%d %s · +%d XP", lv.Level, lv.Title, out.XPGain)
+	}
+	if out.DueBonusCoins > 0 {
+		out.Banner += fmt.Sprintf(" | 到期回忆 +%d 星币", out.DueBonusCoins)
+	}
+	if out.RecoveryBonusCoins > 0 {
+		out.Banner += fmt.Sprintf(" | 恢复回忆 +%d 星币", out.RecoveryBonusCoins)
+	}
+	if len(out.BloomMilestones) > 0 {
+		out.Banner += " | " + bloomMilestoneSummary(out.BloomMilestones)
 	}
 	if out.DailyBonusXP > 0 {
 		out.Banner += fmt.Sprintf(" | 今日首答 +%d XP +%d 星币", out.DailyBonusXP, dailyFirstBonusCoins)

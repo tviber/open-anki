@@ -109,17 +109,26 @@ dictionary, and checked against it — see [docs/RESOURCES.md](docs/RESOURCES.md
 
 ### Speaking a word
 
-Hovering Japanese prose reveals a small **听发音** pill; clicking it speaks the
-word, normally through Microsoft Edge's Japanese `ja-JP-NanamiNeural` voice.
-If Edge is unavailable, Cadence falls back to Baidu Translate's Japanese voice
-and then Google Translate's. Nothing plays just from hovering. Bare kana,
-kanji words and ruby readings are marked after sanitizing, while links, code
-blocks, existing buttons and `<rt>` text are left alone. Touch users can tap a
-word once to reveal the pill and tap it again to hear it. The network-backed
+Japanese prose is marked after sanitizing: bare kana, kanji words and ruby
+readings are tappable, while links, code blocks, existing buttons and `<rt>`
+text are left alone. Hovering reveals a small **听发音** pill, but a click or
+tap on the kana itself speaks immediately — on a phone it is a single tap.
+Speech normally uses Microsoft Edge's Japanese `ja-JP-NanamiNeural` voice, then
+falls back to Baidu Translate's Japanese voice and Google Translate's. The
 feature can be hidden in 设置 → 音频 → 假名发音.
 
-The first pronunciation of a text downloads an MP3 and needs an internet
-connection. The MP3 is then cached under the app's data directory:
+Every reading in the decks that ship with the app is pre-generated and
+embedded in the binary, so a phone can use those decks offline even when it
+cannot open a WebSocket to Edge. The files live in `internal/tts/seed/`;
+after changing a shipped deck, regenerate them with:
+
+```sh
+go run ./tools/ttsgen
+```
+
+The first pronunciation of text that is not in those decks downloads an MP3
+and needs an internet connection. The MP3 is then cached under the app's data
+directory:
 `%APPDATA%\Cadence\tts`, `~/Library/Application Support/Cadence/tts`, or
 `~/.local/share/Cadence/tts`, depending on the platform. Later plays of the
 same text are entirely offline. Cache files are named by a hash of the
@@ -156,10 +165,27 @@ recording.
 
 ## Cadence Quest
 
-`Q` opens a small RPG layer around the real review loop. Answering a non-Again
-card builds a combo; five in a row enters **FEVER**, which doubles XP. A combo
-shield bought with star coins can absorb one Again without breaking the
-streak.
+`Q` opens a small RPG layer around the real review loop. Every unique card in
+a round pays the same `10 XP + 4 star coins` whichever rating it gets; Again
+is a memory signal for FSRS, never a reward penalty. Watering grows with each
+unique card answered, and five in a round enters **FEVER**, which doubles the
+reward. Recalled cards build a separate recall combo: an Again resets that
+combo while still watering the garden, and a combo shield bought with star
+coins can absorb one reset.
+
+Bonuses follow what FSRS can verify rather than which button was pressed:
+recalling a card when it was actually due adds 2 star coins, and recovering a
+card out of relearning adds 3. Re-answering the same card in a round — after
+an undo, for example — never pays twice. The review screen shows watering and
+recall combo separately, and Stats reports the rating mix and average seconds
+per card as neutral diagnostics rather than a score.
+
+The review footer turns a round into a five-plot garden: every unique card
+opens a flower, the fifth brings FEVER, and a short locally synthesized water
+drop or harvest chord marks the moment without covering the card's own audio.
+Across the day, four Bloom stages at 5 / 10 / 20 / 35 completed cards pay
+fixed star coins, plus a streak freeze at the last stage. They are automatic,
+reset daily, never depend on a rating, and never ask for a claim.
 
 Levels are no longer just numbers. Every level automatically grants a growth
 supply of star coins and, on regular milestones, shields or streak freezes;
@@ -168,6 +194,13 @@ both show the next unlock and the exact XP gap, while the review footer keeps
 the same progress strip visible during study. Today's XP also opens three
 momentum chests (30 / 80 / 150 XP), and weekly goals at 250 / 600 / 1000 XP
 give a longer target. The first card of each day adds a bonus.
+
+Quest also keeps **Koto's garden journal**: six chapters unlocked by a first
+review, a five-card watering round, a seven-day streak, 100 cards, Lv.10 and a
+thirty-day streak. Each chapter adds a flower to a small herbarium, and the
+next chapter always shows the exact remaining condition. The journal is
+derived from the same profile as levels and streaks, so it cannot advance
+without real reviews.
 
 Missing a day consumes streak freezes (one per missed day) when the learner
 owns enough of them; otherwise the current streak restarts but the best streak
@@ -179,8 +212,8 @@ persist in `game.json` beside the collection.
 The points are deliberately tied to FSRS reviews, not to a separate toy
 collection: a level-up means cards were actually answered. Quest is optional;
 with it ignored, review, scheduling and statistics are unchanged. Lightweight
-combo, FEVER, level, achievement and shield cues are synthesized locally in Go
-and can be turned off in Settings.
+bloom, harvest, combo, FEVER, level, achievement and shield cues are
+synthesized locally in Go and can be turned off in Settings.
 
 ![Koto, the Cadence Quest study fox](docs/assets/mascot-preview.png)
 
@@ -205,11 +238,13 @@ internal/
   mathml/                   LaTeX to MathML, so formulas need no JavaScript
   media/                    the card page, the media scheme, and audio playback
   tts/                      TTS providers/fallbacks, validation and MP3 cache
+    seed/                   pre-generated audio for the shipped decks
   llm/                      one interface over OpenAI, Anthropic and Gemini wire formats
   ai/                       provider settings, keys, prompts, and draft validation
   app/                      the window: sidebar, review, browser, stats, settings
 tools/cardpreview/          writes a static page of sample cards, for design work
 tools/deckpreview/          writes a static page of the shipped decks, for checking content
+tools/ttsgen/               regenerates the shipped pronunciations
 ```
 
 ### Three layers, each doing what it is good at

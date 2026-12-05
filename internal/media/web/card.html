@@ -486,6 +486,8 @@
   var speakSeq = 0;
   var speakHideTimer = 0;
   var speakResetTimer = 0;
+  var lastSpeakAt = 0;
+  var touchStart = null;
 
   function cancelSpeakTimers() {
     clearTimeout(speakHideTimer);
@@ -593,11 +595,31 @@
     });
   }
 
+  // Tapping the kana itself is the whole gesture: no separate pill to hit.
+  // pointerup fires before click on touch, so both paths share a short
+  // debounce rather than requesting the same audio twice.
+  function speakNow(target) {
+    if (!speechAvailable || !target) return;
+    var now = Date.now();
+    if (target === speakTarget && now - lastSpeakAt < 500) return;
+    lastSpeakAt = now;
+    cancelSpeakTimers();
+    speakTarget = target;
+    speakPill.classList.remove("speaking", "failed");
+    speakPill.removeAttribute("title");
+    speakPill.disabled = false;
+    speakText.textContent = "听发音";
+    speakPill.hidden = false;
+    placeSpeakPill(target);
+    playSpeech();
+  }
+
   speakPill.addEventListener("pointerenter", cancelSpeakTimers);
   speakPill.addEventListener("pointerleave", function () { scheduleSpeakHide(220); });
   speakPill.addEventListener("click", playSpeech);
 
   document.addEventListener("pointerover", function (event) {
+    if (event.pointerType !== "mouse") return;
     if (speakPill.contains(event.target)) {
       cancelSpeakTimers();
       return;
@@ -616,11 +638,26 @@
     scheduleSpeakHide(180);
   });
 
-  // Touch has no real hover: one tap reveals the pill, the next plays it.
-  document.addEventListener("pointerup", function (event) {
+  // Touch has no real hover: one tap on a word plays it right away. The pill
+  // stays as progress and error feedback, not as a second target to hit.
+  document.addEventListener("pointerdown", function (event) {
     if (event.pointerType === "mouse") return;
     var target = closestSpeak(event.target);
-    if (target) showSpeakPill(target);
+    touchStart = target ? {
+      target: target, x: event.clientX, y: event.clientY, at: Date.now()
+    } : null;
+  });
+  document.addEventListener("pointercancel", function () { touchStart = null; });
+  document.addEventListener("pointerup", function (event) {
+    if (event.pointerType === "mouse") return;
+    var start = touchStart;
+    touchStart = null;
+    if (!start || start.target !== closestSpeak(event.target)) return;
+    // A drag is a scroll, not a tap on the word it started over.
+    if (Math.abs(event.clientX - start.x) > 12 || Math.abs(event.clientY - start.y) > 12) return;
+    if (Date.now() - start.at > 1000) return;
+    event.preventDefault();
+    speakNow(start.target);
   });
   window.addEventListener("scroll", function () { scheduleSpeakHide(0); }, true);
 
@@ -723,6 +760,12 @@
         return;
       }
       target = target.parentElement;
+    }
+    var spoken = closestSpeak(event.target);
+    if (spoken) {
+      event.preventDefault();
+      speakNow(spoken);
+      return;
     }
     // Links leave the app: hand them to the system browser instead of
     // navigating this page away from the card.

@@ -19,6 +19,8 @@ func writeQuestSFX(dir string) {
 		return
 	}
 	files := map[string][]byte{
+		"quest-bloom.wav":       questDrop(),
+		"quest-harvest.wav":     questNotes([]float64{392.00, 523.25, 659.25, 783.99, 1046.50}, 0.075, 0.012, 0.26),
 		"quest-combo.wav":       questNotes([]float64{523.25, 659.25, 783.99}, 0.055, 0.010, 0.26),
 		"quest-fever.wav":       questNotes([]float64{523.25, 659.25, 783.99, 1046.50}, 0.070, 0.012, 0.30),
 		"quest-levelup.wav":     questNotes([]float64{523.25, 659.25, 783.99, 1046.50, 1318.51}, 0.095, 0.016, 0.30),
@@ -33,6 +35,29 @@ func writeQuestSFX(dir string) {
 		}
 		_ = os.WriteFile(path, data, 0o644)
 	}
+}
+
+// questDrop is a tiny downward water-drop glissando, synthesized with the
+// same local pipeline as the chimes. It is intentionally shorter and softer
+// than the reward chords so it can sit under a card's own audio.
+func questDrop() []byte {
+	const (
+		dur = 0.17
+		f0  = 880.0
+		f1  = 430.0
+	)
+	n := int(dur * questSFXRate)
+	samples := make([]int16, n)
+	for i := 0; i < n; i++ {
+		t := float64(i) / questSFXRate
+		x := float64(i) / float64(n)
+		k := (f1 - f0) / dur
+		phase := 2 * math.Pi * (f0*t + 0.5*k*t*t)
+		env := math.Min(1, x/0.025) * math.Pow(1-x, 3.2)
+		v := math.Sin(phase) + 0.12*math.Sin(2*phase)
+		samples[i] = int16(clampSample(v*env*0.24) * 32767)
+	}
+	return encodeQuestWAV(samples)
 }
 
 func questNotes(freqs []float64, noteDur, gap, gain float64) []byte {
@@ -91,13 +116,20 @@ func clampSample(v float64) float64 {
 	return v
 }
 
-// playQuestSFX only fires on moments worth noticing: entering FEVER, every
-// ten combo, a level, an achievement, a completed quest, or a shield save.
+// playQuestSFX only fires on moments worth noticing: the first seed of a
+// round, every fifth distinct watering, a recall-combo milestone, a level,
+// an achievement, a completed quest, or a shield save.
 // Answering ordinary cards stays silent so a language deck's audio is heard.
 func (a *App) playQuestSFX(out game.AnswerOutcome) {
 	if a.sfx == nil || !a.pref.GameSounds {
 		return
 	}
+	if name := questSFXName(out); name != "" {
+		_ = a.sfx.Play(name)
+	}
+}
+
+func questSFXName(out game.AnswerOutcome) string {
 	name := ""
 	switch {
 	case out.LevelUp:
@@ -108,12 +140,14 @@ func (a *App) playQuestSFX(out game.AnswerOutcome) {
 		name = "quest-quest.wav"
 	case out.ShieldUsed:
 		name = "quest-shield.wav"
-	case out.Fever && (out.Combo == 5 || out.Combo%10 == 0):
-		name = "quest-fever.wav"
+	case out.Repeat:
+		name = ""
+	case out.Watering > 0 && out.Watering%5 == 0:
+		name = "quest-harvest.wav"
+	case out.Watering == 1:
+		name = "quest-bloom.wav"
 	case out.Combo > 0 && out.Combo%5 == 0:
 		name = "quest-combo.wav"
 	}
-	if name != "" {
-		_ = a.sfx.Play(name)
-	}
+	return name
 }
